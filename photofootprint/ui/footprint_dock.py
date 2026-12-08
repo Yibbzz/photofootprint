@@ -5,7 +5,7 @@
 - Correct heading: click a spot in the photo, then the same spot on the map (one or more
   times); heading, pitch and (from two points) roll are solved to match. Save keeps them.
 - Apply to nearby photos: after saving a correction, give the same compass offset to photos
-  from the same camera taken within a few minutes (marked "inferred").
+  from the same camera taken within a minute (marked "inferred").
 - Click in the photo: a marker drops on the map where that pixel hits the ground.
 - "Find photos" map tool: click the map, get the photos that show that spot,
   best first. Choosing one opens it with the spot marked.
@@ -158,7 +158,8 @@ class FootprintDock(QgsDockWidget):
         self.apply_button.setEnabled(False)
         self.apply_button.setToolTip(
             f"Give this photo's compass correction to photos from the same camera taken within "
-            f"{INFERRED_WINDOW_MIN:g} minutes that still have their compass heading. Marked 'inferred'.")
+            f"{INFERRED_WINDOW_MIN:g} minute(s) that still have their compass heading. Marked 'inferred', "
+            "with an uncertainty that grows with the time between the photos.")
         self.apply_button.clicked.connect(self.apply_to_neighbours)
         buttons.addWidget(self.apply_button)
 
@@ -571,7 +572,7 @@ class FootprintDock(QgsDockWidget):
         offset = heading_offset(float(attrs.get("heading")), src.heading_exif)
         targets = neighbours(src, [self._info(f, names) for f in layer.getFeatures()])
         if not targets:
-            self.status.setText(f"No other photos from this camera within {INFERRED_WINDOW_MIN:g} minutes "
+            self.status.setText(f"No other photos from this camera within {INFERRED_WINDOW_MIN:g} minute(s) "
                                 "still have their compass heading.")
             return []
         idx = {n: layer.fields().indexOf(n) for n in ("heading", "heading_source", "heading_sd")}
@@ -579,7 +580,7 @@ class FootprintDock(QgsDockWidget):
         if not was_editing:
             layer.startEditing()
         for p in targets:
-            h, source, sd = inferred_heading(p, offset)
+            h, source, sd = inferred_heading(p, offset, src.time)
             layer.changeAttributeValue(p.key, idx["heading"], round(h, 2))
             layer.changeAttributeValue(p.key, idx["heading_source"], source)
             layer.changeAttributeValue(p.key, idx["heading_sd"], sd)

@@ -12,12 +12,15 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Iterable, List, Optional, Tuple
 
-from .correct import HEADING_SD
 
 DEFAULT_POSITION_SD_M = 8.0
 M_PER_DOP = 5.0          # rough horizontal error per unit of DOP for phone GNSS
 POSITION_SD_RANGE = (1.0, 100.0)
-INFERRED_WINDOW_MIN = 10.0
+# Measured on 34k Mapillary images (spike/MAPILLARY-FINDINGS.md): the change in compass error between
+# photos of one sequence is about 4 deg (median) within 10 s, 9 deg within a minute, 13 deg at 1-5 min.
+INFERRED_WINDOW_MIN = 1.0
+INFERRED_SD_BASE = 4.0       # degrees, 1 sd, for photos taken at the same moment
+INFERRED_SD_PER_S = 0.2      # plus this per second apart (10 deg at 30 s, 16 deg at 60 s)
 
 
 def position_sd(gps_error_m: Optional[float], gps_dop: Optional[float]) -> Tuple[float, str]:
@@ -75,6 +78,14 @@ def neighbours(source: PhotoInfo, photos: Iterable[PhotoInfo],
     return out
 
 
-def inferred_heading(p: PhotoInfo, offset: float) -> Tuple[float, str, float]:
-    """(heading, source, heading_sd) for a neighbour taking the offset."""
-    return (p.heading_exif + offset) % 360.0, "inferred", HEADING_SD["inferred"]
+def inferred_sd(gap_s: float) -> float:
+    """1-sd heading uncertainty of a correction carried over to a photo gap_s seconds away."""
+    return INFERRED_SD_BASE + INFERRED_SD_PER_S * abs(gap_s)
+
+
+def inferred_heading(p: PhotoInfo, offset: float, source_time=None) -> Tuple[float, str, float]:
+    """(heading, source, heading_sd) for a neighbour taking the offset. The sd grows with the time
+    between the two photos; without times, the value for a full window is used."""
+    gap = (abs((p.time - source_time).total_seconds()) if p.time is not None and source_time is not None
+           else INFERRED_WINDOW_MIN * 60.0)
+    return (p.heading_exif + offset) % 360.0, "inferred", round(inferred_sd(gap), 2)

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -26,23 +26,26 @@ def test_heading_offset_wraps():
     assert heading_offset(350.0, 10.0) == pytest.approx(-20.0)
 
 
-def _p(key, minute, make="Apple", model="iPhone 15", src="exif", heading=100.0):
-    return PhotoInfo(key, make, model, datetime(2026, 11, 19, 10, minute), heading, src)
+def _p(key, second, make="Apple", model="iPhone 15", src="exif", heading=100.0):
+    return PhotoInfo(key, make, model, datetime(2026, 11, 19, 10, 0) + timedelta(seconds=second), heading, src)
 
 
 def test_neighbours_same_phone_within_window_and_only_uncorrected():
-    src = _p("a", 20, src="corrected_1")
+    src = _p("a", 600, src="corrected_1")
     photos = [src,
-              _p("b", 25), _p("c", 29),                    # same phone, within 10 min
-              _p("d", 35),                                 # 15 min later
-              _p("e", 22, model="Pixel 8"),                # other phone
-              _p("f", 21, src="corrected_2"),              # already corrected: keep
-              _p("g", 23, src="manual"),                   # set by hand: keep
-              _p("h", 24, heading=None)]                   # no compass
+              _p("b", 610), _p("c", 550),                  # same phone, within a minute
+              _p("d", 900),                                # 5 min later
+              _p("e", 605, model="Pixel 8"),               # other phone
+              _p("f", 601, src="corrected_2"),             # already corrected: keep
+              _p("g", 602, src="manual"),                  # set by hand: keep
+              _p("h", 603, heading=None)]                  # no compass
     assert [p.key for p in neighbours(src, photos)] == ["b", "c"]
-    assert [p.key for p in neighbours(src, photos, window_min=20)] == ["b", "c", "d"]
+    assert [p.key for p in neighbours(src, photos, window_min=10)] == ["b", "c", "d"]
 
 
 def test_inferred_heading_applies_offset():
-    h, source, sd = inferred_heading(_p("b", 25, heading=350.0), 15.0)
-    assert h == pytest.approx(5.0) and source == "inferred" and sd == 6.0
+    a = _p("a", 0)
+    h, source, sd = inferred_heading(_p("b", 10, heading=350.0), 15.0, a.time)
+    assert h == pytest.approx(5.0) and source == "inferred" and sd == pytest.approx(6.0)
+    assert inferred_heading(_p("c", 60), 15.0, a.time)[2] == pytest.approx(16.0)   # grows with the gap
+    assert inferred_heading(_p("c", 60), 15.0)[2] == pytest.approx(16.0)           # no source time: full window

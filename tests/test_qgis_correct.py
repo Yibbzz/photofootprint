@@ -71,7 +71,7 @@ def test_map_click_without_photo_click_is_refused(scene):
 
 @pytest.fixture
 def sequence(qgis_app, tmp_path):
-    """Four photos: a (corrected later), b 4 min after a, c 20 min after, d from another phone."""
+    """Four photos: a (corrected later), b 20 s after a, c 5 min after, d from another phone."""
     import processing
     from qgis.core import QgsProject, QgsRasterLayer, QgsVectorLayer
     from builders import make_real_jpeg, standard_tiff
@@ -80,8 +80,8 @@ def sequence(qgis_app, tmp_path):
     d = tmp_path / "seq"
     d.mkdir()
     for name, t, heading, model, err in (
-            ("a", "10:30:00", 0.0, "iPhone 15", 4.0), ("b", "10:34:00", 10.0, "iPhone 15", None),
-            ("c", "10:50:00", 20.0, "iPhone 15", None), ("d", "10:31:00", 30.0, "Pixel 8", None)):
+            ("a", "10:30:00", 0.0, "iPhone 15", 4.0), ("b", "10:30:20", 10.0, "iPhone 15", None),
+            ("c", "10:35:00", 20.0, "iPhone 15", None), ("d", "10:30:10", 30.0, "Pixel 8", None)):
         make_real_jpeg(str(d / f"{name}.jpg"), 400, 300, standard_tiff(
             lat=lat, lon=lon, heading=heading, model=model, gps_error=err, time=f"2026:11:14 {t}"))
     gpkg = str(tmp_path / "seq.gpkg")
@@ -117,8 +117,8 @@ def test_apply_correction_to_nearby_photos_from_the_same_phone(sequence):
         assert changed == [feats["b"].id()]
         b = layer.getFeature(feats["b"].id())
         assert b["heading"] == pytest.approx(22.0) and b["heading_source"] == "inferred"
-        assert b["heading_sd"] == pytest.approx(6.0)
-        assert layer.getFeature(feats["c"].id())["heading_source"] == "exif"     # 20 min later
+        assert b["heading_sd"] == pytest.approx(8.0)       # 4 + 0.2 x 20 s
+        assert layer.getFeature(feats["c"].id())["heading_source"] == "exif"     # 5 min later
         assert layer.getFeature(feats["d"].id())["heading_source"] == "exif"     # other phone
         layer.selectByIds([feats["b"].id()])
         assert not dock.apply_button.isEnabled()        # inferred photos don't spread further
