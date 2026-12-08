@@ -2,6 +2,8 @@
 
 - Select a photo on the map: it opens in the viewer and its footprint is drawn.
 - Heading and pitch sliders redraw the footprint live; Save writes them to the photo.
+- Correct heading: click a spot in the photo, then the same spot on the map (one or more
+  times); heading, pitch and (from two points) roll are solved to match. Save keeps them.
 - Click in the photo: a marker drops on the map where that pixel hits the ground.
 - "Find photos" map tool: click the map, get the photos that show that spot,
   best first. Choosing one opens it with the spot marked.
@@ -21,11 +23,12 @@ from qgis.PyQt.QtWidgets import (QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabe
 
 from .. import compat
 from ..camera.attrs import CameraSetup, camera_from_attributes
+from ..camera.correct import HEADING_SD, solve
 from ..footprint.algorithm import raster_path
 from ..footprint.compute import prepare, timed_footprint
 from ..geo import to_grid, true_north_offset
 from ..lookup.algorithm import photos_in_crs
-from ..lookup.rank import find_photos, image_to_ground
+from ..lookup.rank import camera_centre, find_photos, image_to_ground
 from ..paths import resolve_photo_path
 from ..terrain.dem import Dem
 from .image_view import ImageView
@@ -87,6 +90,10 @@ class FootprintDock(QgsDockWidget):
         self.last_footprint = None
         self.last_ground_hit = None  # (x, y, z, distance) in the DEM CRS
         self.last_matches = []
+        self._pairs = []             # control points (u, v, x, y, z), DEM CRS
+        self._pending_px = None      # photo pixel waiting for its map click
+        self._roll = None            # roll solved by a correction (no slider)
+        self.correction = None       # last camera.correct.Correction
 
         # --- settings
         form = QFormLayout()
@@ -133,8 +140,15 @@ class FootprintDock(QgsDockWidget):
         self.find_button.setCheckable(True)
         self.find_button.setToolTip("Then click the map. Uses each photo's saved heading.")
         self.find_button.toggled.connect(self._toggle_find_tool)
+        self.correct_button = QPushButton("Correct heading")
+        self.correct_button.setCheckable(True)
+        self.correct_button.setToolTip(
+            "Click a spot in the photo, then the same spot on the map. One point fixes heading and "
+            "pitch; two or more, well apart in the photo, fix roll too. Untoggle to stop; Save keeps it.")
+        self.correct_button.toggled.connect(self._toggle_correct)
         buttons = QHBoxLayout()
         buttons.addWidget(self.find_button)
+        buttons.addWidget(self.correct_button)
         buttons.addWidget(self.save_button)
 
         # --- lookup results
@@ -177,6 +191,10 @@ class FootprintDock(QgsDockWidget):
         self.raw_band.setWidth(1)
         self.hit_marker = self._marker(QColor(255, 220, 0), "ICON_X")
         self.lookup_marker = self._marker(QColor(49, 130, 189), "ICON_CROSS")
+        self.pick_markers = []
+
+        self.pick_tool = QgsMapToolEmitPoint(self.canvas)
+        self.pick_tool.canvasClicked.connect(self.control_point_on_map)
 
         self.find_tool = QgsMapToolEmitPoint(self.canvas)
         self.find_tool.canvasClicked.connect(self.find_photos_at)
@@ -230,6 +248,7 @@ class FootprintDock(QgsDockWidget):
     def load_selected(self, *args):
         layer = self._watched
         self._photo = None
+        self._reset_correction()
         self.save_button.setEnabled(False)
         self.hit_marker.setVisible(False)
         feats = list(layer.getSelectedFeatures()) if layer is not None else []
@@ -290,13 +309,17 @@ class FootprintDock(QgsDockWidget):
     def current_setup(self):
         """The selected photo's camera with the slider angles applied, heading on the
         DEM's grid (the slider shows the true bearing)."""
-        layer, _, s, geom, _ = self._photo
-        offset = 0.0
-        if self._dem is not None:
-            offset = true_north_offset(geom.asPoint(), layer.crs(), self._dem[0].crs(),
-                                       QgsProject.instance().transformContext())
-        return to_grid(CameraSetup(s.camera, self.heading.value(), self.pitch.value(), s.roll,
-                                   s.height_agl, s.is_360), offset)
+        _, _, s, _, _ = self._photo
+        roll = s.roll if self._roll is None else self._roll
+        return to_grid(CameraSetup(s.camera, self.heading.value(), self.pitch.value(), roll,
+                                   s.height_agl, s.is_360), self._grid_offset())
+
+    def _grid_offset(self):
+        layer, _, _, geom, _ = self._photo
+        if self._dem is None:
+            return 0.0
+        return true_north_offset(geom.asPoint(), layer.crs(), self._dem[0].crs(),
+                                 QgsProject.instance().transformContext())
 
     def _prepared(self):
         dem_layer, dem = self._dem
@@ -351,6 +374,11 @@ class FootprintDock(QgsDockWidget):
         if self._photo is None or self._dem is None:
             return
         self.image.show_marker(u, v)
+        if self.correct_button.isChecked():
+            self._pending_px = (u, v)
+            self.canvas.setMapTool(self.pick_tool)
+            self.status.setText(f"Point {len(self._pairs) + 1}: now click the same spot on the map.")
+            return
         dem_layer, _ = self._dem
         try:
             prep = self._prepared()
@@ -432,6 +460,74 @@ class FootprintDock(QgsDockWidget):
         self._pending_marker = (fid, u, v)
         self._watched.selectByIds([fid])
 
+    # ------------------------------------------------------------ heading correction
+
+    def _toggle_correct(self, on):
+        if on:
+            if self._photo is None or self._dem is None:
+                self.status.setText("Select a photo and an elevation model first.")
+                self.correct_button.setChecked(False)
+                return
+            self.find_button.setChecked(False)
+            self.status.setText("Click a spot in the photo that you can also find on the map "
+                                "(a corner, post or junction, ideally far away and near the ground).")
+        else:
+            self._pending_px = None
+            if self.canvas.mapTool() is self.pick_tool:
+                self.canvas.unsetMapTool(self.pick_tool)
+
+    def _reset_correction(self):
+        self._pairs = []
+        self._pending_px = None
+        self._roll = None
+        self.correction = None
+        for m in self.pick_markers:
+            self.canvas.scene().removeItem(m)
+        self.pick_markers = []
+        if hasattr(self, "correct_button") and self.correct_button.isChecked():
+            self.correct_button.setChecked(False)
+
+    def control_point_on_map(self, point, button=None):
+        """Point is in the canvas CRS. Pairs it with the pending photo pixel and re-solves."""
+        if self._pending_px is None or self._photo is None or self._dem is None:
+            self.status.setText("Click the spot in the photo first.")
+            return None
+        dem_layer, _ = self._dem
+        tr = QgsCoordinateTransform(self.canvas.mapSettings().destinationCrs(), dem_layer.crs(),
+                                    QgsProject.instance())
+        pt = tr.transform(point)
+        try:
+            prep = self._prepared()
+            z = prep.window.value_at(pt.x(), pt.y())
+            s = self.current_setup()
+            centre = camera_centre(prep.window, prep.x, prep.y, s.height_agl)
+            if z is None or centre is None:
+                raise ValueError("that spot is outside the elevation model around this photo")
+            pairs = self._pairs + [(*self._pending_px, pt.x(), pt.y(), float(z))]
+            c = solve(s.camera, centre, s.heading if s.heading is not None else 0.0, s.pitch, s.roll, pairs)
+        except Exception as e:
+            self.status.setText(f"Can't use that point: {e}")
+            return None
+        self._pairs = pairs
+        self._pending_px = None
+        m = self._marker(QColor(44, 160, 44), "ICON_CIRCLE")
+        m.setCenter(point)
+        m.setVisible(True)
+        self.pick_markers.append(m)
+        self.canvas.unsetMapTool(self.pick_tool)
+        self.correction = c
+        self.heading.set_value((c.heading - self._grid_offset()) % 360.0)   # slider shows true bearing
+        self.pitch.set_value(c.pitch)
+        if "roll" in c.solved:
+            self._roll = c.roll
+        self.update_footprint()
+        roll = f", roll {c.roll:.1f}°" if "roll" in c.solved else ""
+        more = "" if len(pairs) > 1 else " Add a second point, well apart in the photo, to fix roll."
+        self.status.setText(
+            f"Corrected from {len(pairs)} point(s): heading {self.heading.value():.1f}°, "
+            f"pitch {c.pitch:.1f}°{roll}; fit within {c.rms_deg:.2f}° (RMS). Save to keep it.{more}")
+        return c
+
     # ------------------------------------------------------------ save
 
     def save(self):
@@ -439,8 +535,14 @@ class FootprintDock(QgsDockWidget):
             return
         layer, fid, _, _, _ = self._photo
         names = [f.name() for f in layer.fields()]
-        values = {"heading": round(self.heading.value(), 1), "heading_source": "manual",
-                  "pitch": round(self.pitch.value(), 1), "pitch_source": "manual"}
+        c = self.correction
+        source = c.source if c is not None else "manual"
+        values = {"heading": round(self.heading.value(), 2), "heading_source": source,
+                  "pitch": round(self.pitch.value(), 2), "pitch_source": source}
+        if self._roll is not None:
+            values["roll"] = round(self._roll, 2)
+        if "heading_sd" in names:   # layers imported before M4 lack it; it is optional
+            values["heading_sd"] = round(c.heading_sd if c is not None else HEADING_SD["manual"], 2)
         missing = [n for n in values if n not in names]
         if missing:
             self.status.setText(f"Can't save: the layer has no {', '.join(missing)} field.")
@@ -460,6 +562,7 @@ class FootprintDock(QgsDockWidget):
     def cleanup(self):
         self.timer.stop()
         self._toggle_find_tool(False)
+        self._reset_correction()
         self._photo_layer_changed(None)
         for item in (self.visible_band, self.raw_band, self.hit_marker, self.lookup_marker):
             self.canvas.scene().removeItem(item)

@@ -15,6 +15,8 @@ from .. import compat
 from ..camera.intrinsics import DEFAULT_FOCAL_35MM
 from .scan import iter_photos, build_record
 
+from ..camera.correct import HEADING_SD
+
 WGS84 = QgsCoordinateReferenceSystem("EPSG:4326")
 
 # (name, type) in layer order. Matches the brief's data model.
@@ -23,6 +25,7 @@ PHOTO_FIELDS = [
     ("datetime", compat.STRING), ("x", compat.DOUBLE), ("y", compat.DOUBLE),
     ("z", compat.DOUBLE), ("height_agl", compat.DOUBLE),
     ("heading", compat.DOUBLE), ("heading_ref", compat.STRING), ("heading_source", compat.STRING),
+    ("heading_sd", compat.DOUBLE),
     ("pitch", compat.DOUBLE), ("pitch_source", compat.STRING), ("roll", compat.DOUBLE),
     ("hfov", compat.DOUBLE), ("vfov", compat.DOUBLE), ("focal_px", compat.DOUBLE),
     ("focal_mm", compat.DOUBLE), ("focal_35mm", compat.DOUBLE), ("sensor_w_mm", compat.DOUBLE),
@@ -157,7 +160,8 @@ class ImportPhotosAlgorithm(QgsProcessingAlgorithm):
                 "photo_id": r.photo_id, "path": stored_path(r.path, output), "type": r.type,
                 "datetime": r.datetime, "x": pt.x(), "y": pt.y(), "z": r.gps_alt,
                 "height_agl": r.height_agl, "heading": r.heading, "heading_ref": r.heading_ref,
-                "heading_source": r.heading_source, "pitch": r.pitch,
+                "heading_source": r.heading_source,
+                "heading_sd": HEADING_SD["exif"] if r.heading is not None else None, "pitch": r.pitch,
                 "pitch_source": r.pitch_source, "roll": r.roll, "hfov": r.hfov, "vfov": r.vfov,
                 "focal_px": r.focal_px, "focal_mm": r.focal_mm, "focal_35mm": r.focal_35mm,
                 "sensor_w_mm": r.sensor_w_mm, "fov_source": r.fov_source, "width": r.width,
