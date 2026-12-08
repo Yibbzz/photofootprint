@@ -88,3 +88,21 @@ Consequence for M4: control points should also correct the camera **position** w
 of them (3 or more, or 2 with pitch and roll held), with the GPS position and its position_sd as a
 prior so few points cannot pull the camera far. That is a resection, and it is where the remaining
 ranking gain is.
+
+### With the plugin's own solver (position correction, run 2)
+
+Same 400 spots. Control points simulated: pixels in the lower part of the frame cast at the computed
+pose onto the DSM (5-300 m), clicked with 3 px and 0.3 m noise; solver started at the phone pose,
+position_sd 5 m. 71 % of photos found enough points (10,771 of 15,212); the rest stay raw.
+
+| Poses used | Right photo in top 3 | A top-3 photo shows the spot | Share of top 3 that show it |
+| --- | --- | --- | --- |
+| Raw | 46.5 % | 67 % | 51 % |
+| Solver, 1 point (heading, pitch) | 58.5 % | 74.5 % | 61 % |
+| Solver, 3 points (+ roll, position) | 61 % | 79.5 % | 67.5 % |
+| True position, phone compass (ceiling for position) | 74 % | 87 % | 78 % |
+
+Three points gain only a little over one: they recover part of the position error, well short of
+the true-position ceiling. Likely causes, to check next: points from a 1.6 m camera are mostly near
+and low, which constrains sideways position weakly; the 5 m prior holds the camera back; and 29 % of
+photos fall back to raw, which dilutes every solved scenario.
