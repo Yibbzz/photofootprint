@@ -126,3 +126,36 @@ def test_apply_correction_to_nearby_photos_from_the_same_phone(sequence):
         dock.cleanup()
         dock.deleteLater()
         canvas.deleteLater()
+
+
+def test_three_points_move_the_camera_and_save_the_new_position(scene):
+    from qgis.core import QgsPointXY
+    from photofootprint.camera.model import Pose, point_to_pixel
+    from photofootprint.lookup.rank import camera_centre
+    layer, dem, feats, (x, y) = scene
+    dock, canvas = _panel(layer, dem, x, y)
+    try:
+        layer.selectByIds([feats['a.jpg'].id()])
+        prep = dock._prepared()
+        s = dock.current_setup()
+        true_c = camera_centre(prep.window, x + 3.0, y, s.height_agl)     # really 3 m east of the GPS fix
+        spots = [(x - 12, y + 50), (x + 12, y + 50), (x, y + 30), (x - 6, y + 20)]
+        dock.correct_button.setChecked(True)
+        for wx, wy in spots:
+            wz = prep.window.value_at(wx, wy)
+            u, v, inside = point_to_pixel(s.camera, Pose(*true_c, s.heading, s.pitch, s.roll), [wx, wy, wz])
+            assert inside
+            dock.image_clicked(float(u), float(v))
+            c = dock.control_point_on_map(QgsPointXY(wx, wy))
+            assert c is not None
+        assert c.position_solved and abs(c.x - (x + 3.0)) < 1.0 and abs(c.y - y) < 1.0
+        assert 'camera moved' in dock.status.text()
+        dock.correct_button.setChecked(False)
+        dock.save()
+        f = layer.getFeature(feats['a.jpg'].id())
+        assert f.geometry().asPoint().x() == pytest.approx(x + 3.0, abs=1.0)
+        assert f['position_source'] == 'corrected' and f['position_sd'] < 8.0
+    finally:
+        dock.cleanup()
+        dock.deleteLater()
+        canvas.deleteLater()

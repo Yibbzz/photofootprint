@@ -79,3 +79,51 @@ def test_rejects_point_at_camera():
     cam = PinholeCamera(4000, 3000, 3200.0)
     with pytest.raises(ValueError):
         solve(cam, CENTRE, 0, 0, 0, [(2000, 1500, *CENTRE)])
+
+
+# --- position (resection anchored to the GPS fix)
+
+TRUE_C = CENTRE + np.array([4.0, -3.0, 0.0])          # camera is really 5 m from its GPS fix
+NEAR_FAR = np.array([[1030.0, 2020.0, 50.5], [1120.0, 2040.0, 53.0], [1060.0, 1985.0, 49.0],
+                     [1200.0, 2075.0, 56.0]])            # 25-215 m away, spread across the frame
+
+
+def control_from(camera, points, centre, angles=TRUE):
+    u, v, inside = point_to_pixel(camera, Pose(*centre, *angles), points)
+    assert inside.all()
+    return [(u[i], v[i], *points[i]) for i in range(len(points))]
+
+
+def test_three_points_recover_position_and_angles():
+    cam = PinholeCamera(4000, 3000, 3200.0)
+    pairs = control_from(cam, NEAR_FAR[:3], TRUE_C)
+    c = solve(cam, CENTRE, 60.0, 0.0, 0.0, pairs, position_sd=5.0)
+    assert c.position_solved and "roll" in c.solved
+    assert math.hypot(c.x - TRUE_C[0], c.y - TRUE_C[1]) < 0.5
+    assert abs(c.heading - TRUE[0]) < 0.2
+    assert c.moved_m == pytest.approx(5.0, abs=0.5)
+    assert c.position_sd is not None and c.position_sd < 5.0
+
+
+def test_position_is_not_moved_without_a_prior_or_with_one_point():
+    cam = PinholeCamera(4000, 3000, 3200.0)
+    pairs = control_from(cam, NEAR_FAR[:3], TRUE_C)
+    assert not solve(cam, CENTRE, 60.0, 0.0, 0.0, pairs).position_solved
+    one = solve(cam, CENTRE, 60.0, 0.0, 0.0, pairs[:1], position_sd=5.0)
+    assert not one.position_solved and one.moved_m == 0.0
+
+
+def test_two_points_move_position_and_hold_roll():
+    cam = PinholeCamera(4000, 3000, 3200.0)
+    pairs = control_from(cam, NEAR_FAR[[0, 3]], TRUE_C, angles=(73.0, -4.0, 0.0))
+    c = solve(cam, CENTRE, 60.0, 0.0, 0.0, pairs, position_sd=5.0)
+    assert c.solved == ("heading", "pitch", "x", "y")
+
+
+def test_prior_stops_sloppy_points_dragging_the_camera_far():
+    cam = PinholeCamera(4000, 3000, 3200.0)
+    pairs = [list(p) for p in control_from(cam, NEAR_FAR[:3], CENTRE)]
+    for p, (du, dv) in zip(pairs, ((60, 0), (-60, 30), (0, -60))):   # clicks 60 px off, no real offset
+        p[0] += du; p[1] += dv
+    c = solve(cam, CENTRE, 70.0, 0.0, 0.0, pairs, position_sd=3.0)
+    assert c.moved_m < 3 * 3.0
