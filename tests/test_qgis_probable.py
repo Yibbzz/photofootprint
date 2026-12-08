@@ -36,3 +36,41 @@ def test_probable_footprints_are_reproducible(scene, tmp_path):
         areas.append(sorted((r["photo_id"], r["probability"], r["area_m2"])
                             for r in QgsVectorLayer(out, "p", "ogr").getFeatures()))
     assert areas[0] == areas[1]
+
+
+def test_panel_shows_probable_footprint_and_lookup_probability(scene):
+    from qgis.core import QgsPointXY
+    from test_qgis_lookup import _panel
+    layer, dem, feats, (x, y) = scene
+    dock, canvas = _panel(layer, dem, x, y)
+    try:
+        layer.selectByIds([feats["a.jpg"].id()])
+        pf = dock.show_probable()
+        assert pf is not None and pf.area_at_least(0.5) > 0
+        assert pf.area_at_least(0.1) >= pf.area_at_least(0.5)
+        assert "sampled poses" in dock.status.text()
+        assert not dock.prob_bands[0.5].asGeometry().isEmpty()
+        matches = dock.find_photos_at(QgsPointXY(x, y + 30))       # in front of a.jpg
+        assert matches and 0 < matches[0].probability <= 1
+        assert "likely" in dock.results.item(0).text()
+        dock.clear_bands()
+        assert dock.last_probable is None and dock.prob_bands[0.5].asGeometry().isEmpty()
+    finally:
+        dock.cleanup()
+        dock.deleteLater()
+        canvas.deleteLater()
+
+
+def test_selecting_another_photo_clears_the_probable_footprint(scene):
+    from test_qgis_lookup import _panel
+    layer, dem, feats, (x, y) = scene
+    dock, canvas = _panel(layer, dem, x, y)
+    try:
+        layer.selectByIds([feats["a.jpg"].id()])
+        assert dock.show_probable() is not None
+        layer.selectByIds([feats["b.jpg"].id()])
+        assert dock.last_probable is None and dock.prob_bands[0.1].asGeometry().isEmpty()
+    finally:
+        dock.cleanup()
+        dock.deleteLater()
+        canvas.deleteLater()

@@ -80,3 +80,41 @@ def test_for_source_sets_gross_share_and_pitch():
     assert PoseUncertainty.for_source("exif", 10, 5).p_gross == pytest.approx(0.10)
     c = PoseUncertainty.for_source("corrected_2", 0.75, 1)
     assert c.p_gross == 0 and c.pitch_sd == 0.5
+
+
+# --- lookup by probability
+
+def _lookup(photos, tx, ty, samples=60):
+    from photofootprint.lookup.rank import find_photos
+    win = DEM.window(tx, ty, 260)
+    return {m.key: m for m in find_photos(win, tx, ty, photos, 150.0, samples=samples)}
+
+
+def test_probability_separates_sure_from_maybe():
+    from photofootprint.lookup.rank import PhotoAt
+    sure = PoseUncertainty.for_source("corrected_2", 0.75, 0.5)
+    raw = PoseUncertainty.for_source("exif", 10.0, 5.0)
+    target = (X0, Y0 + 40)                                   # straight ahead of both cameras
+    edge = (X0 + 40 * math.tan(math.radians(27)), Y0 + 40)   # 27 deg right: inside a 30 deg half-field
+    photos = [PhotoAt("corrected", setup(), X0, Y0, sure, "c"), PhotoAt("raw", setup(), X0, Y0, raw, "r")]
+    centre = _lookup(photos, *target)
+    assert centre["corrected"].probability == 1.0 and 0.7 < centre["raw"].probability < 1.0
+    side = _lookup(photos, *edge)
+    assert side["corrected"].probability > 0.9 and side["raw"].probability < 0.75
+    assert list(side)[0] == "corrected"                       # the sure photo ranks first
+
+
+def test_photo_whose_recorded_heading_misses_can_still_be_listed():
+    from photofootprint.lookup.rank import PhotoAt
+    u = PoseUncertainty.for_source("exif", 20.0, 2.0)
+    off = (X0 + 40 * math.tan(math.radians(40)), Y0 + 40)    # 40 deg right: outside the recorded frame
+    m = _lookup([PhotoAt("p", setup(), X0, Y0, u, "p")], *off)
+    assert "p" in m and 0 < m["p"].probability < 0.5
+    assert _lookup([PhotoAt("p", setup(), X0, Y0, u, "p")], *off, samples=0) == {}
+
+
+def test_lookup_probability_is_reproducible():
+    from photofootprint.lookup.rank import PhotoAt
+    u = PoseUncertainty.for_source("exif", 10.0, 5.0)
+    ph = [PhotoAt("p", setup(), X0, Y0, u, "seed")]
+    assert _lookup(ph, X0 + 15, Y0 + 40)["p"].probability == _lookup(ph, X0 + 15, Y0 + 40)["p"].probability

@@ -33,6 +33,14 @@ DEFAULT_PITCH_SD = 5.0
 LEVELS = (0.9, 0.5, 0.1)
 
 
+def _pos(v, default):
+    try:
+        v = float(v)
+        return v if v == v and v > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
 @dataclass(frozen=True)
 class PoseUncertainty:
     heading_sd: float           # degrees, 1 sd of the core
@@ -44,6 +52,16 @@ class PoseUncertainty:
     def for_source(cls, source: Optional[str], heading_sd: float, position_sd: float):
         s = (source or "exif").strip().lower()
         return cls(heading_sd, position_sd, PITCH_SD.get(s, DEFAULT_PITCH_SD), P_GROSS.get(s, P_GROSS["exif"]))
+
+
+def uncertainty_from_attributes(attrs) -> "PoseUncertainty":
+    """From a photo layer's attributes (heading_source, heading_sd, position_sd), with defaults."""
+    from ..camera.correct import HEADING_SD
+    from ..camera.uncertainty import DEFAULT_POSITION_SD_M
+    source = str(attrs.get("heading_source") or "exif")
+    hsd = _pos(attrs.get("heading_sd"), HEADING_SD.get(source, HEADING_SD["exif"]))
+    psd = _pos(attrs.get("position_sd"), DEFAULT_POSITION_SD_M)
+    return PoseUncertainty.for_source(source, hsd, psd)
 
 
 def photo_seed(key) -> int:

@@ -10,33 +10,17 @@ from qgis.core import (
 
 from .. import compat
 from ..camera.attrs import camera_from_attributes
-from ..camera.correct import HEADING_SD
-from ..camera.uncertainty import DEFAULT_POSITION_SD_M
 from ..geo import to_grid, true_north_offset
 from ..terrain.dem import Dem
 from .algorithm import raster_path
-from .probable import DEFAULT_SAMPLES, LEVELS, PoseUncertainty, photo_seed, probable_footprint
+from .probable import (DEFAULT_SAMPLES, LEVELS, photo_seed, probable_footprint,
+                       uncertainty_from_attributes)
 
 FIELDS = [("photo_id", compat.STRING), ("probability", compat.DOUBLE), ("area_m2", compat.DOUBLE),
           ("samples", compat.INT), ("heading_source", compat.STRING), ("heading_sd", compat.DOUBLE),
           ("position_sd", compat.DOUBLE), ("p_gross", compat.DOUBLE)]
 # sequential blue (dataviz reference ramp): darker = more certain
 LEVEL_COLOURS = {0.9: "#1757ac", 0.5: "#519ced", 0.1: "#b6d5f8"}
-
-
-def _num(v, default):
-    try:
-        v = float(v)
-        return v if v == v and v > 0 else default
-    except (TypeError, ValueError):
-        return default
-
-
-def uncertainty_from_attributes(attrs) -> PoseUncertainty:
-    source = str(attrs.get("heading_source") or "exif")
-    hsd = _num(attrs.get("heading_sd"), HEADING_SD.get(source, HEADING_SD["exif"]))
-    psd = _num(attrs.get("position_sd"), DEFAULT_POSITION_SD_M)
-    return PoseUncertainty.for_source(source, hsd, psd)
 
 
 class ProbableFootprintsAlgorithm(QgsProcessingAlgorithm):
