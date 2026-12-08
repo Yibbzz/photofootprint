@@ -106,3 +106,25 @@ Three points gain only a little over one: they recover part of the position erro
 the true-position ceiling. Likely causes, to check next: points from a 1.6 m camera are mostly near
 and low, which constrains sideways position weakly; the 5 m prior holds the camera back; and 29 % of
 photos fall back to raw, which dilutes every solved scenario.
+
+## How good is the "truth"? Skyline check of computed poses against the lidar (spike/mapillary_skyline.py)
+
+From each computed pose, the skyline the 1 m DSM predicts (buildings, or anything over 50 m away;
+nearby trees skipped, since lidar canopy is often too low and trees grow) is compared with the skyline
+detected in the 1024 px thumbnail; the best shift is the pose's heading and pitch misfit. 300 random
+2019-2021 photos: 157 have usable sky, 90 match cleanly (residual under 1° after the shift).
+Self-check: the heading implied by computed_rotation equals computed_compass_angle (median 0.00°).
+
+| Match quality (residual after shift) | Photos | Heading misfit, median / 68 % | Pitch misfit, median / 68 % | Signed pitch, median |
+| --- | --- | --- | --- | --- |
+| under 0.5° (and 25+ columns) | 20 | 0.9 / 2.3° | 1.8 / 2.5° | -1.3° |
+| under 1.0° | 49 | 2.2 / 3.1° | 1.8 / 2.6° | -1.0° |
+| under 1.5° | 68 | 2.6 / 3.6° | 1.9 / 3.0° | -1.2° |
+
+Reading: the misfit is an upper bound on SfM error, since it also contains the check's own errors (a
+1.8 m eye height assumed, lens distortion ignored, a 0.6° column step, residual position error, and
+DSM-vs-photo differences). Mapillary's computed headings are within about 1-3° (median) of the lidar;
+the phone compass errors measured against them (median 17°, 5° for the best makes) are much larger,
+so they are real phone error, not SfM noise. The constant -1° pitch suggests the assumed eye height
+or distortion, not the poses. For the paper: state results "relative to SfM, which agrees with the
+lidar to about 2°", and treat phone errors under about 3° as unresolved.

@@ -6,6 +6,10 @@ detect the skyline in the photo (per column, the first strong edge below a sky-c
 best horizontal and vertical shift between the two (degrees) is the pose's heading and pitch misfit;
 the residual after the shift says whether the match is trustworthy.
 
+Only "reliable" skyline columns are scored: the skyline point is a building (flat: DSM varies by
+under ROUGH m within 1 m) or more than FAR m away. Nearby trees are skipped: lidar often places
+canopy too low, and trees grow after the survey (seen in the pilot overlays).
+
 A self-check: the heading implied by computed_rotation must agree with computed_compass_angle.
 Thumbnails (1024 px) are downloaded to OUT_DIR, outside the repository (CC BY-SA 4.0, Mapillary).
 Usage: python mapillary_skyline.py images.jsonl dsm.tif dem.tif OUT_DIR N [SEED]
@@ -23,6 +27,8 @@ os.makedirs(out_dir, exist_ok=True)
 EYE = 1.8            # camera height above ground, metres (phones and car mounts, 1.5-2.2)
 RANGE = 400.0
 COLS = 96
+FAR = 50.0
+ROUGH = 0.4
 
 src = osr.SpatialReference(); src.ImportFromEPSG(4326); src.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
 dst = osr.SpatialReference(); dst.ImportFromEPSG(2193); dst.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
@@ -66,6 +72,7 @@ def predicted_skyline(R, f, w, h, x, y, zc):
     d = np.arange(3.0, RANGE, 1.0)
     us = (np.arange(COLS) + 0.5) * w / COLS
     vs = np.full(COLS, np.nan)
+    reliable = np.zeros(COLS, bool)
     for i, u in enumerate(us):
         dirw = rot @ (Rt @ np.array([(u - w / 2) / f, 0.0, 1.0]))   # column's direction (grid)
         az = math.atan2(dirw[0], dirw[1])
@@ -73,14 +80,19 @@ def predicted_skyline(R, f, w, h, x, y, zc):
         z = dsm.at(px, py)
         if np.isnan(z).mean() > 0.2:
             continue
-        el = np.nanmax(np.arctan2(z - zc, d))
+        ang = np.arctan2(z - zc, d)
+        k = int(np.nanargmax(ang)); el = ang[k]
+        sx, sy = px[k], py[k]
+        nb = dsm.at(np.array([sx + 1, sx - 1, sx, sx]), np.array([sy, sy, sy + 1, sy - 1]))
+        flat = np.nanmax(np.abs(nb - z[k])) < ROUGH if not np.isnan(nb).all() else False
+        reliable[i] = d[k] > FAR or flat
         # world point on that skyline, back into the camera
         pw = np.array([math.sin(az) * math.cos(el), math.cos(az) * math.cos(el), math.sin(el)])
         pc = R @ (rot.T @ pw)
         if pc[2] <= 0:
             continue
         vs[i] = h / 2 + f * pc[1] / pc[2]
-    return us, vs
+    return us, vs, reliable
 
 
 def observed_skyline(img):
@@ -148,7 +160,8 @@ for d in cands:
         print("skip", d["id"], e, flush=True); continue
     h, w = img.shape[-2:]
     f = d["camera_parameters"][0] * max(w, h)
-    us, pv = predicted_skyline(R, f, w, h, x, y, g + EYE)
+    us, pv, rel = predicted_skyline(R, f, w, h, x, y, g + EYE)
+    pv = np.where(rel, pv, np.nan)
     ov = observed_skyline(img)
     ok = ~np.isnan(pv) & ~np.isnan(ov)
     rec = {"id": d["id"], "rotation_vs_compass_deg": round(check, 2), "columns": int(ok.sum())}
