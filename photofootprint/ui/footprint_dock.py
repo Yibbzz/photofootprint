@@ -633,8 +633,10 @@ class FootprintDock(QgsDockWidget):
         geom = None
         if c is not None and c.position_solved and self._moved is not None:
             tr = QgsCoordinateTransform(self._dem[0].crs(), layer.crs(), QgsProject.instance())
-            geom = QgsGeometry.fromPointXY(tr.transform(QgsPointXY(*self._moved)))
-            for name, value in (("position_sd", round(c.position_sd, 2)), ("position_source", "corrected")):
+            moved = tr.transform(QgsPointXY(*self._moved))
+            geom = QgsGeometry.fromPointXY(moved)
+            for name, value in (("position_sd", round(c.position_sd, 2)), ("position_source", "corrected"),
+                                ("x", moved.x()), ("y", moved.y())):   # x, y mirror the point
                 if name in names:      # optional: layers imported before M4 lack them
                     values[name] = value
 

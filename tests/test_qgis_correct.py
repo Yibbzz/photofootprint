@@ -155,6 +155,7 @@ def test_three_points_move_the_camera_and_save_the_new_position(scene):
         f = layer.getFeature(feats['a.jpg'].id())
         assert f.geometry().asPoint().x() == pytest.approx(x + 3.0, abs=1.0)
         assert f['position_source'] == 'corrected' and f['position_sd'] < 8.0
+        assert f['x'] == pytest.approx(f.geometry().asPoint().x()) and f['y'] == pytest.approx(f.geometry().asPoint().y())
     finally:
         dock.cleanup()
         dock.deleteLater()
