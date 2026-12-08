@@ -58,3 +58,33 @@ photos taken within about a minute, roughly as well as no correction after five.
    GPSHPositioningError where present.
 4. **Heading correction matters more than expected:** with errors this size, an uncorrected footprint
    at 100 m range is often 30-50 m off sideways. Two-point correction (M4) is the main accuracy gain.
+
+## Ranking test: is the right photo in the top 3? (spike/mapillary_rank.py)
+
+The plugin's own find_photos() on 9,014 perspective images from 2019-2021, LINZ 1 m DSM 2019-2020,
+400 random map spots that at least one photo shows (truth: Mapillary's computed poses), max range
+80 m, pitch and roll 0 throughout. "Right photo" = the truth ranking's first photo.
+
+| Poses used | Right photo in top 3 | A top-3 photo shows the spot | Share of top 3 that show it |
+| --- | --- | --- | --- |
+| Phone GPS and compass (raw EXIF) | 46.5 % | 67 % | 51 % |
+| Phone GPS, perfect heading | 59 % | 76 % | 64 % |
+| Phone GPS, heading corrected from 1 point (simulated, 1.5° sd) | 59 % | 76 % | 64 % |
+| Phone GPS, heading corrected from 2 points (simulated, 0.75° sd) | 58.5 % | 76 % | 64 % |
+| Computed position, phone compass | 74 % | 87 % | 78 % |
+
+Findings:
+- On raw phone data the plugin finds a photo that shows the spot in its top 3 two times in three,
+  and the best photo about half the time.
+- **Position error matters more than heading error at these ranges.** Fixing the heading alone
+  lifts the top-3 hit rate from 47 % to 59 %; fixing the position alone lifts it to 74 %. A 3-5 m GPS
+  error at 20-80 m moves a target by several degrees in the frame, and changes which buildings block it.
+- Once the heading is within about 1.5°, better heading accuracy no longer helps; the rest is position.
+- Caveats: the truth is itself a reconstruction; sequences have many near-identical frames, so
+  "right photo" is strict (the "shows the spot" columns are the fairer measure); the simulated
+  corrections keep the phone's GPS position, which a real correction partly compensates.
+
+Consequence for M4: control points should also correct the camera **position** when there are enough
+of them (3 or more, or 2 with pitch and roll held), with the GPS position and its position_sd as a
+prior so few points cannot pull the camera far. That is a resection, and it is where the remaining
+ranking gain is.
