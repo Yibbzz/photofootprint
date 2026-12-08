@@ -22,7 +22,7 @@ def _pixel_of(dock, wx, wy):
 
 def test_importer_writes_heading_sd(scene):
     layer, dem, feats, _ = scene
-    assert feats["a.jpg"]["heading_sd"] == pytest.approx(10.0)
+    assert feats["a.jpg"]["heading_sd"] == pytest.approx(14.0)
     assert feats["c.jpg"]["heading_sd"] is None or str(feats["c.jpg"]["heading_sd"]) == "NULL"
 
 
@@ -98,7 +98,7 @@ def sequence(qgis_app, tmp_path):
 def test_import_records_position_uncertainty(sequence):
     _, _, feats, _ = sequence
     assert feats["a"]["position_sd"] == pytest.approx(4.0) and feats["a"]["position_source"] == "exif_error"
-    assert feats["b"]["position_sd"] == pytest.approx(8.0) and feats["b"]["position_source"] == "default"
+    assert feats["b"]["position_sd"] == pytest.approx(4.0) and feats["b"]["position_source"] == "default"
     assert feats["a"]["heading_exif"] == pytest.approx(0.0)
 
 

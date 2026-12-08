@@ -8,7 +8,12 @@ Error model, from Mapillary measurements (spike/MAPILLARY-FINDINGS.md, five citi
   p_gross are off by anything (uniform over 360 deg): about 1 photo in 10 for raw phone compasses
   (orientation mix-ups, mounted phones). Corrected photos have no gross component.
 - position: normal in x and y with position_sd (GPS 1.4-4.3 m median by city).
-- pitch: normal with pitch_sd (phones rarely record pitch; 5 deg unless corrected).
+- pitch: normal with pitch_sd (phones rarely record pitch; 2 deg unless corrected).
+Defaults for raw EXIF (heading_sd 14 deg, position_sd 4 m, pitch_sd 2 deg, p_gross 0.10) were fitted
+on Wellington Mapillary photos, scored on 300 held-out map spots (spike/mapillary_calibration.py):
+probabilities within 1 point of observed frequencies (ECE 0.008), Brier skill 43 %; the earlier
+guesses (10 deg, 8 m, 5 deg) were under-confident (shown 71-76 % when P = 0.5). Pitch cannot be
+fitted from that data (its truth assumes level photos), so 2 deg is a conservative choice.
 Sampling is reproducible: a fixed seed per photo, so footprints do not change between redraws.
 Samples whose camera positions round to the same POSITION_QUANTUM_M share their visibility.
 """
@@ -29,7 +34,7 @@ DEFAULT_SAMPLES = 50
 # photos were off by more than 45 deg, by city; 10 % is a middle value).
 P_GROSS = {"exif": 0.10, "inferred": 0.05, "manual": 0.02, "corrected_1": 0.0, "corrected_2": 0.0}
 PITCH_SD = {"corrected_1": 1.0, "corrected_2": 0.5}
-DEFAULT_PITCH_SD = 5.0
+DEFAULT_PITCH_SD = 2.0
 LEVELS = (0.9, 0.5, 0.1)
 
 
