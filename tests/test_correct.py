@@ -127,3 +127,21 @@ def test_prior_stops_sloppy_points_dragging_the_camera_far():
         p[0] += du; p[1] += dv
     c = solve(cam, CENTRE, 70.0, 0.0, 0.0, pairs, position_sd=3.0)
     assert c.moved_m < 3 * 3.0
+
+
+def test_far_off_compass_still_converges_with_position():
+    """A compass 85 deg off (an action camera mounted sideways): multi-start finds the right answer."""
+    cam = PinholeCamera(4000, 3000, 3200.0)
+    pairs = control_from(cam, NEAR_FAR[:3], TRUE_C)
+    for start in (TRUE[0] + 85.0, TRUE[0] - 120.0, TRUE[0] + 180.0):
+        c = solve(cam, CENTRE, start % 360.0, 0.0, 0.0, pairs, position_sd=5.0)
+        assert abs((c.heading - TRUE[0] + 180) % 360 - 180) < 0.3
+        assert math.hypot(c.x - TRUE_C[0], c.y - TRUE_C[1]) < 0.5
+        assert abs(c.heading_change) > 80.0
+
+
+def test_heading_change_is_reported():
+    cam = PinholeCamera(4000, 3000, 3200.0)
+    pairs = control_from(cam, NEAR_FAR[:1], CENTRE)
+    c = solve(cam, CENTRE, TRUE[0] + 10.0, 0.0, 0.0, pairs)
+    assert c.heading_change == pytest.approx(-10.0, abs=0.2)

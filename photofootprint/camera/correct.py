@@ -41,6 +41,7 @@ class Correction:
     rms_deg: float        # angle between each corrected pixel ray and its world point, RMS
     max_deg: float
     solved: Tuple[str, ...]
+    heading_change: float = 0.0   # solved minus starting heading, wrapped to +-180 deg
     x: float = None       # camera position after correction (unchanged unless position was solved)
     y: float = None
     moved_m: float = 0.0
@@ -114,19 +115,35 @@ def solve(camera, centre, heading: float, pitch: float, roll: float,
             r = np.concatenate([r, [p[3] / position_sd, p[4] / position_sd]])
         return r
 
-    p = np.array([heading, pitch, roll, 0.0, 0.0], float)
-    J = None
-    for _ in range(iterations):
-        r = residual(p)
-        J = np.empty((len(r), len(idx)))
-        for k, i in enumerate(idx):
-            dp = np.zeros(5); dp[i] = steps[i]
-            J[:, k] = (residual(p + dp) - r) / steps[i]
-        step, *_ = np.linalg.lstsq(J, -r, rcond=None)
-        step[: sum(1 for i in idx if i < 3)] = np.clip(step[: sum(1 for i in idx if i < 3)], -30.0, 30.0)
-        p[idx] += step
-        if np.max(np.abs(step)) < 1e-7:
-            break
+    n_ang = sum(1 for i in idx if i < 3)
+
+    def gauss_newton(p):
+        J = None
+        for _ in range(iterations):
+            r = residual(p)
+            J = np.empty((len(r), len(idx)))
+            for k, i in enumerate(idx):
+                dp = np.zeros(5); dp[i] = steps[i]
+                J[:, k] = (residual(p + dp) - r) / steps[i]
+            step, *_ = np.linalg.lstsq(J, -r, rcond=None)
+            step[:n_ang] = np.clip(step[:n_ang], -30.0, 30.0)
+            p[idx] += step
+            if np.max(np.abs(step)) < 1e-7:
+                break
+        return p, J, float(np.sum(residual(p) ** 2))
+
+    # Several starts: the given heading, the bearing to the points, and every 45 deg. A compass can be
+    # off by 90 deg or more (Mapillary: about 1 photo in 10), and from there Gauss-Newton can settle in
+    # a wrong minimum, especially when it may also move the camera. Keep the best fit; prefer the
+    # given heading's result when it is as good (within 1 %).
+    bearing = math.degrees(math.atan2(*(pairs[:, 2:4].mean(axis=0) - c0[:2]))) % 360.0
+    starts = [heading, bearing] + [(heading + k * 45.0) % 360.0 for k in range(1, 8)]
+    best = None
+    for h0 in starts:
+        cand = gauss_newton(np.array([h0, pitch, roll, 0.0, 0.0], float))
+        if best is None or cand[2] < best[2] * 0.99:
+            best = cand
+    p, J, _ = best
     p[1] = max(-90.0, min(90.0, p[1]))
     c = c0 + np.array([p[3], p[4], 0.0])
     err = angular_errors(camera, c, *p[:3], pairs)
@@ -140,4 +157,5 @@ def solve(camera, centre, heading: float, pitch: float, roll: float,
             psd = position_sd
     return Correction(float(p[0] % 360.0), float(p[1]), float(p[2]), n,
                       float(np.sqrt(np.mean(err ** 2))), float(err.max()), tuple(free),
+                      float((p[0] - heading + 180.0) % 360.0 - 180.0),
                       float(c[0]), float(c[1]), float(math.hypot(p[3], p[4])), psd)

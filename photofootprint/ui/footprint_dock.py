@@ -79,6 +79,9 @@ class _AngleControl(QWidget):
             w.blockSignals(False)
 
 
+LARGE_HEADING_CHANGE_DEG = 45.0
+
+
 def point_advice(n):
     """What n control points correct, and what more would add (spike/MAPILLARY-FINDINGS.md: with phone
     GPS, about 5 points are needed to correct the camera position as well as the direction)."""
@@ -573,6 +576,9 @@ class FootprintDock(QgsDockWidget):
         roll = f", roll {c.roll:.1f}°" if "roll" in c.solved else ""
         moved = f", camera moved {c.moved_m:.1f} m" if c.position_solved else ""
         more = point_advice(len(pairs))
+        if abs(c.heading_change) > LARGE_HEADING_CHANGE_DEG:
+            more += (f" Check: this turns the photo {c.heading_change:+.0f}° from its compass heading; "
+                     "make sure each photo click matches its map click.")
         self.status.setText(
             f"Corrected from {len(pairs)} point(s): heading {self.heading.value():.1f}°, "
             f"pitch {c.pitch:.1f}°{roll}{moved}; fit within {c.rms_deg:.2f}° (RMS). Save to keep it.{more}")
