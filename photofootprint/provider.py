@@ -1,6 +1,7 @@
 from qgis.core import QgsProcessingProvider
 
 from .footprint.algorithm import GenerateFootprintsAlgorithm
+from .footprint.overlap import FootprintOverlapAlgorithm
 from .importer.algorithm import ImportPhotosAlgorithm
 from .lookup.algorithm import FindPhotosAlgorithm
 
@@ -19,3 +20,4 @@ class PhotoFootprintProvider(QgsProcessingProvider):
         self.addAlgorithm(ImportPhotosAlgorithm())
         self.addAlgorithm(GenerateFootprintsAlgorithm())
         self.addAlgorithm(FindPhotosAlgorithm())
+        self.addAlgorithm(FootprintOverlapAlgorithm())
