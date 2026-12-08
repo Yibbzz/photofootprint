@@ -4,6 +4,8 @@
 - Heading and pitch sliders redraw the footprint live; Save writes them to the photo.
 - Correct heading: click a spot in the photo, then the same spot on the map (one or more
   times); heading, pitch and (from two points) roll are solved to match. Save keeps them.
+- Apply to nearby photos: after saving a correction, give the same compass offset to photos
+  from the same camera taken within a few minutes (marked "inferred").
 - Click in the photo: a marker drops on the map where that pixel hits the ground.
 - "Find photos" map tool: click the map, get the photos that show that spot,
   best first. Choosing one opens it with the spot marked.
@@ -24,6 +26,8 @@ from qgis.PyQt.QtWidgets import (QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabe
 from .. import compat
 from ..camera.attrs import CameraSetup, camera_from_attributes
 from ..camera.correct import HEADING_SD, solve
+from ..camera.uncertainty import (INFERRED_WINDOW_MIN, PhotoInfo, heading_offset, inferred_heading,
+                                  neighbours, parse_time)
 from ..footprint.algorithm import raster_path
 from ..footprint.compute import prepare, timed_footprint
 from ..geo import to_grid, true_north_offset
@@ -150,6 +154,13 @@ class FootprintDock(QgsDockWidget):
         buttons.addWidget(self.find_button)
         buttons.addWidget(self.correct_button)
         buttons.addWidget(self.save_button)
+        self.apply_button = QPushButton("Apply to nearby photos")
+        self.apply_button.setEnabled(False)
+        self.apply_button.setToolTip(
+            f"Give this photo's compass correction to photos from the same camera taken within "
+            f"{INFERRED_WINDOW_MIN:g} minutes that still have their compass heading. Marked 'inferred'.")
+        self.apply_button.clicked.connect(self.apply_to_neighbours)
+        buttons.addWidget(self.apply_button)
 
         # --- lookup results
         self.results = QListWidget()
@@ -250,6 +261,7 @@ class FootprintDock(QgsDockWidget):
         self._photo = None
         self._reset_correction()
         self.save_button.setEnabled(False)
+        self.apply_button.setEnabled(False)
         self.hit_marker.setVisible(False)
         feats = list(layer.getSelectedFeatures()) if layer is not None else []
         if not feats:
@@ -272,6 +284,9 @@ class FootprintDock(QgsDockWidget):
         self.pitch.set_value(setup.pitch)
         self._photo = (layer, feat.id(), setup, feat.geometry(), attrs)
         self.save_button.setEnabled(True)
+        self.apply_button.setEnabled(str(attrs.get("heading_source")) in ("corrected_1", "corrected_2")
+                                     and attrs.get("heading_exif") not in (None, "")
+                                     and str(attrs.get("heading_exif")) != "NULL")
 
         path = resolve_photo_path(str(attrs.get("path") or ""), layer.source())
         problem = self.image.load(path, setup.camera.width)
@@ -527,6 +542,52 @@ class FootprintDock(QgsDockWidget):
             f"Corrected from {len(pairs)} point(s): heading {self.heading.value():.1f}°, "
             f"pitch {c.pitch:.1f}°{roll}; fit within {c.rms_deg:.2f}° (RMS). Save to keep it.{more}")
         return c
+
+    def _info(self, f, names):
+        get = lambda n: f[n] if n in names else None
+        num = get("heading_exif")
+        try:
+            num = None if num in (None, "") or str(num) == "NULL" else float(num)
+        except (TypeError, ValueError):
+            num = None
+        return PhotoInfo(f.id(), get("make"), get("model"), parse_time(get("datetime")), num,
+                         str(get("heading_source")))
+
+    def apply_to_neighbours(self):
+        """Returns the feature ids changed."""
+        if self._photo is None:
+            return []
+        layer, fid, _, _, attrs = self._photo
+        names = layer.fields().names()
+        need = [n for n in ("heading_exif", "heading_sd", "datetime") if n not in names]
+        if need:
+            self.status.setText(f"Can't apply: the layer has no {', '.join(need)} field "
+                                "(re-import the photos with this version).")
+            return []
+        src = self._info(layer.getFeature(fid), names)
+        if src.heading_exif is None or src.time is None:
+            self.status.setText("This photo has no compass heading or time to compare with.")
+            return []
+        offset = heading_offset(float(attrs.get("heading")), src.heading_exif)
+        targets = neighbours(src, [self._info(f, names) for f in layer.getFeatures()])
+        if not targets:
+            self.status.setText(f"No other photos from this camera within {INFERRED_WINDOW_MIN:g} minutes "
+                                "still have their compass heading.")
+            return []
+        idx = {n: layer.fields().indexOf(n) for n in ("heading", "heading_source", "heading_sd")}
+        was_editing = layer.isEditable()
+        if not was_editing:
+            layer.startEditing()
+        for p in targets:
+            h, source, sd = inferred_heading(p, offset)
+            layer.changeAttributeValue(p.key, idx["heading"], round(h, 2))
+            layer.changeAttributeValue(p.key, idx["heading_source"], source)
+            layer.changeAttributeValue(p.key, idx["heading_sd"], sd)
+        if not was_editing:
+            layer.commitChanges()
+        self.status.setText(f"Applied a {offset:+.1f}° compass correction to {len(targets)} nearby photo(s) "
+                            f"(marked inferred).")
+        return [p.key for p in targets]
 
     # ------------------------------------------------------------ save
 
