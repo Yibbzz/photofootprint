@@ -51,7 +51,10 @@ def nztm(lonlat):
 
 
 # grid convergence for the area (true north -> NZTM grid heading), as geo.true_north_offset does
-ax, ay = nztm((174.778, -41.32)); bx, by = nztm((174.778, -41.319))
+import os
+LON, LAT = map(float, os.environ.get("CONV_LONLAT", "174.778,-41.32").split(","))
+YEARS = tuple(int(y) for y in os.environ.get("YEARS", "2019,2020,2021").split(","))
+ax, ay = nztm((LON, LAT)); bx, by = nztm((LON, LAT + 0.001))
 OFFSET = math.degrees(math.atan2(bx - ax, by - ay))
 
 dem = Dem(dsm_path)
@@ -68,7 +71,7 @@ for line in open(images):
         continue
     if not d.get("geometry") or not d.get("computed_geometry"):
         continue
-    if time.gmtime(d["captured_at"] / 1000).tm_year not in (2019, 2020, 2021):
+    if time.gmtime(d["captured_at"] / 1000).tm_year not in YEARS:
         continue
     f = d["camera_parameters"][0]
     if not 0.3 < f < 3.0:
