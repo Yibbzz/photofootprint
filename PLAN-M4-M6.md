@@ -1,4 +1,4 @@
-# PhotoFootprint: plan after M3 (heading correction, probable footprints, fast engine)
+# PhotoFootprint: plan after M3 (heading correction, probable footprints, fast engine, Mapillary)
 
 Written 2026-12-08. Builds on [BRIEF.md](BRIEF.md) (requirements, prior art) and [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -50,6 +50,30 @@ K samples per photo make M5 K times dearer: at about 180 ms per first footprint,
 3. Offer M5 only for the photos the user is looking at (panel and lookup results), with the batch tool as an explicit long-running job.
 
 Do 1 and 3 first, measure, then 2 if needed. Add a test that the two engines agree on the cross-check surfaces (as tests/test_grass_crosscheck.py does for GRASS).
+
+## M7: Mapillary poses and automatic correction
+
+Measured on Mapillary (spike/MAPILLARY-FINDINGS.md): phone compasses are off by 17 deg (median, heavy
+tail) and GPS by 2.8 m, and GPS error matters most for finding photos; Mapillary's computed poses
+agree with the lidar to about 2 deg. Three steps, in order of value:
+
+1. **Import from Mapillary.** A processing tool "Import Mapillary images": area (map extent or a
+   polygon), date range, perspective/360. Writes the same photo layer as the EXIF importer, with the
+   computed position, heading, pitch and roll (from computed_rotation), the camera's focal length
+   and distortion, heading_source = "mapillary_sfm", heading_sd = 2 deg, position_sd = 1 m, and the
+   image's thumbnail URL instead of a file path (the panel loads it on demand; nothing is copied).
+   The token is the user's own (QGIS authentication manager, never stored in the project). Every
+   view of a Mapillary image shows the CC BY-SA 4.0 attribution and a link to the image.
+   Tests: a recorded API response (no network in CI), rotation-to-angles against the skyline-checked
+   examples.
+2. **Automatic heading from the skyline.** For a single photo with sky in view: detect the skyline,
+   compare with the DSM skyline from the GPS position, and solve heading and pitch (the spike's
+   method, buildings and distant terrain only). Offered as "Suggest correction", shown before it is
+   saved, with the match quality; falls back to clicking when the match is poor.
+3. **Photos as references for each other (optional, later).** Match features between a user photo and
+   overlapping photos with good poses (corrected, or Mapillary), and use the matches as control points
+   for the existing solver. Needs OpenCV, which QGIS does not ship on every platform, so it stays an
+   optional extra; the plugin works without it. Full structure-from-motion stays outside (see below).
 
 ## Not now
 
