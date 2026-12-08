@@ -86,8 +86,8 @@ noise1 = rng.normal(0, 1.5, len(photos)); noise2 = rng.normal(0, 0.75, len(photo
 solved = {}     # (photo index, n points) -> (x, y, heading) or None
 
 
-def solved_pose(i, npts):
-    key = (i, npts)
+def solved_pose(i, npts, psd=5.0):
+    key = (i, npts, psd)
     if key in solved:
         return solved[key]
     p = photos[i]; cam = p["cam"]; out = None
@@ -109,7 +109,7 @@ def solved_pose(i, npts):
                 if len(pairs) == npts:
                     break
             if len(pairs) == npts:
-                c = solve(cam, cr_, p["h_raw"], 0.0, 0.0, pairs, position_sd=5.0 if npts >= 2 else None)
+                c = solve(cam, cr_, p["h_raw"], 0.0, 0.0, pairs, position_sd=psd if npts >= 2 else None)
                 out = (c.x, c.y, c.heading)
     except ValueError:
         out = None
@@ -127,16 +127,19 @@ def setups(kind, idx):
             "corrected_1pt": (p["raw"], (p["h_true"] + noise1[i]) % 360),
             "corrected_2pt": (p["raw"], (p["h_true"] + noise2[i]) % 360),
             "gps_fixed": (p["true"], p["h_raw"]),
-            "solved_1pt": None, "solved_3pt": None,
         }[kind] if not kind.startswith("solved") else (None, None)
         if kind.startswith("solved"):
-            sp = solved_pose(i, 1 if kind == "solved_1pt" else 3)
+            sp = solved_pose(i, *SOLVED[kind])
             pos, hd = ((sp[0], sp[1]), sp[2]) if sp else (p["raw"], p["h_raw"])   # no points found: raw
         out.append(PhotoAt(i, CameraSetup(p["cam"], hd, 0.0, 0.0, 1.6, False), pos[0], pos[1]))
     return out
 
 
-KINDS = ["raw", "heading_fixed", "corrected_1pt", "corrected_2pt", "gps_fixed", "solved_1pt", "solved_3pt"]
+SOLVED = {"solved_1pt": (1, 5.0), "solved_3pt": (3, 5.0), "solved_3pt_sd10": (3, 10.0),
+          "solved_5pt": (5, 5.0), "solved_5pt_sd10": (5, 10.0)}
+KINDS = ["raw", "heading_fixed", "gps_fixed"] + list(SOLVED)
+sub_res = {k: {"hit3": 0, "any3": 0, "prec3": 0.0} for k in KINDS}   # spots whose right photo was solved by all
+sub_spots = 0
 res = {k: {"hit3": 0, "any3": 0, "prec3": 0.0} for k in KINDS}
 spots = 0; tries = 0; t0 = time.time()
 while spots < N_SPOTS and tries < 50 * N_SPOTS:
@@ -157,17 +160,37 @@ while spots < N_SPOTS and tries < 50 * N_SPOTS:
         continue
     spots += 1
     right = truth[0].key; shows = {m.key for m in truth}
+    in_sub = all(solved_pose(right, *v) is not None for v in SOLVED.values())
+    sub_spots += in_sub
     for k in KINDS:
         top = [m.key for m in find_photos(win, sx, sy, setups(k, near), MAX_RANGE)[:3]]
-        res[k]["hit3"] += right in top
-        res[k]["any3"] += any(t in shows for t in top)
-        res[k]["prec3"] += (sum(t in shows for t in top) / len(top)) if top else 0.0
+        for tgt in ([res[k], sub_res[k]] if in_sub else [res[k]]):
+            tgt["hit3"] += right in top
+            tgt["any3"] += any(t in shows for t in top)
+            tgt["prec3"] += (sum(t in shows for t in top) / len(top)) if top else 0.0
     if spots % 50 == 0:
         print(spots, "spots,", round(time.time() - t0), "s", flush=True)
 
 ok = [v for v in solved.values() if v is not None]
 summary = {"spots": spots, "photos": len(photos), "max_range_m": MAX_RANGE,
            "solved_poses": len(solved), "solved_with_points": len(ok),
-           "scenarios": {k: {m: round(100 * v / spots, 1) for m, v in r.items()} for k, r in res.items()}}
+           "scenarios": {k: {m: round(100 * v / spots, 1) for m, v in r.items()} for k, r in res.items()},
+           "right_photo_solved_spots": sub_spots,
+           "scenarios_right_photo_solved": {k: {m: round(100 * v / max(sub_spots, 1), 1) for m, v in r.items()}
+                                            for k, r in sub_res.items()}}
+# pose error before and after solving, over photos solved in every configuration
+pe = {}
+ids = [i for i in {k[0] for k in solved} if all(solved.get((i, *v)) is not None for v in SOLVED.values())]
+def err(i, x, y, h):
+    p = photos[i]
+    return math.hypot(x - p["true"][0], y - p["true"][1]), abs((h - p["h_true"] + 180) % 360 - 180)
+raw = np.array([err(i, *photos[i]["raw"], photos[i]["h_raw"]) for i in ids])
+pe["raw"] = raw
+for k, v in SOLVED.items():
+    pe[k] = np.array([err(i, *solved[(i, *v)]) for i in ids])
+summary["pose_error_solved_photos"] = {"photos": len(ids), **{
+    k: {"pos_median_m": round(float(np.median(a[:, 0])), 2), "pos_p68_m": round(float(np.percentile(a[:, 0], 68)), 2),
+        "head_median_deg": round(float(np.median(a[:, 1])), 2), "head_p68_deg": round(float(np.percentile(a[:, 1], 68)), 2)}
+    for k, a in pe.items()}}
 json.dump(summary, open(out_path, "w"), indent=1)
 print(json.dumps(summary, indent=1))
