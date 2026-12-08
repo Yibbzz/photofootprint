@@ -149,7 +149,7 @@ def test_three_points_move_the_camera_and_save_the_new_position(scene):
             c = dock.control_point_on_map(QgsPointXY(wx, wy))
             assert c is not None
         assert c.position_solved and abs(c.x - (x + 3.0)) < 1.0 and abs(c.y - y) < 1.0
-        assert 'camera moved' in dock.status.text()
+        assert 'camera moved' in dock.status.text() and 'Points: 4/5' in dock.status.text()
         dock.correct_button.setChecked(False)
         dock.save()
         f = layer.getFeature(feats['a.jpg'].id())
@@ -160,3 +160,10 @@ def test_three_points_move_the_camera_and_save_the_new_position(scene):
         dock.cleanup()
         dock.deleteLater()
         canvas.deleteLater()
+
+
+def test_point_advice_says_what_each_count_corrects():
+    from photofootprint.ui.footprint_dock import point_advice
+    assert 'not where it' in point_advice(1)
+    assert '3/5' in point_advice(3) and '2 more' in point_advice(3)
+    assert 'position corrected' in point_advice(5) and 'position corrected' in point_advice(7)

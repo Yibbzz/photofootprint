@@ -25,7 +25,7 @@ from qgis.PyQt.QtWidgets import (QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabe
 
 from .. import compat
 from ..camera.attrs import CameraSetup, camera_from_attributes
-from ..camera.correct import HEADING_SD, solve
+from ..camera.correct import HEADING_SD, RECOMMENDED_POINTS, solve
 from ..camera.uncertainty import (DEFAULT_POSITION_SD_M, INFERRED_WINDOW_MIN, PhotoInfo, heading_offset, inferred_heading,
                                   neighbours, parse_time)
 from ..footprint.algorithm import raster_path
@@ -77,6 +77,18 @@ class _AngleControl(QWidget):
             w.blockSignals(True)
             w.setValue(v)
             w.blockSignals(False)
+
+
+def point_advice(n):
+    """What n control points correct, and what more would add (spike/MAPILLARY-FINDINGS.md: with phone
+    GPS, about 5 points are needed to correct the camera position as well as the direction)."""
+    if n >= RECOMMENDED_POINTS:
+        return f" Points: {n}/{RECOMMENDED_POINTS}: direction and position corrected."
+    if n == 1:
+        return (f" Points: 1/{RECOMMENDED_POINTS}. One point corrects where the photo points, not where it "
+                "was taken; add more, spread across the photo, to correct the position too.")
+    return (f" Points: {n}/{RECOMMENDED_POINTS}: position partly corrected; "
+            f"{RECOMMENDED_POINTS - n} more, spread across the photo, to finish.")
 
 
 class FootprintDock(QgsDockWidget):
@@ -501,7 +513,9 @@ class FootprintDock(QgsDockWidget):
                 return
             self.find_button.setChecked(False)
             self.status.setText("Click a spot in the photo that you can also find on the map "
-                                "(a corner, post or junction, ideally far away and near the ground).")
+                                "(a corner, post or junction, ideally far away and near the ground). "
+                                "1 point fixes where the photo points; 5, spread across the photo, "
+                                "also fix where it was taken.")
         else:
             self._pending_px = None
             if self.canvas.mapTool() is self.pick_tool:
@@ -558,8 +572,7 @@ class FootprintDock(QgsDockWidget):
         self.update_footprint()
         roll = f", roll {c.roll:.1f}°" if "roll" in c.solved else ""
         moved = f", camera moved {c.moved_m:.1f} m" if c.position_solved else ""
-        more = ("" if len(pairs) >= 3 else
-                " Add more points, well apart in the photo, to fix roll and the camera position.")
+        more = point_advice(len(pairs))
         self.status.setText(
             f"Corrected from {len(pairs)} point(s): heading {self.heading.value():.1f}°, "
             f"pitch {c.pitch:.1f}°{roll}{moved}; fit within {c.rms_deg:.2f}° (RMS). Save to keep it.{more}")

@@ -28,6 +28,7 @@ from .model import Pose, pixel_to_ray
 # Inferred headings depend on the time gap: see uncertainty.inferred_sd.
 HEADING_SD = {"exif": 10.0, "manual": 5.0, "corrected_1": 1.5, "corrected_2": 0.75}
 MIN_SEPARATION_PX = 50.0   # two control points closer than this in the image don't fix roll
+RECOMMENDED_POINTS = 5     # enough to correct position with phone GPS (spike/MAPILLARY-FINDINGS.md)
 CLICK_SD_DEG = 0.3         # 1-sd angular error of a clicked control point (a few pixels, plus the map click)
 
 
