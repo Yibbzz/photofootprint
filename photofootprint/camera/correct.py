@@ -27,7 +27,9 @@ from .model import Pose, pixel_to_ray
 # Heading uncertainty (1 sd, degrees) by source, used by probable footprints (PLAN-M4-M6.md, M5).
 # Inferred headings depend on the time gap: see uncertainty.inferred_sd.
 # skyline: trusted skyline checks on Mapillary test photos, median 1 deg, p90 2-7 deg from the SfM heading
-HEADING_SD = {"exif": 14.0, "manual": 5.0, "skyline": 2.0, "corrected_1": 1.5, "corrected_2": 0.75}
+# sfm: structure from motion (Mapillary, OpenSfM, COLMAP). Assumed, not measured here: small next to a
+# compass, but a reconstruction can also fail outright (P_GROSS in footprint/probable.py)
+HEADING_SD = {"exif": 14.0, "manual": 5.0, "skyline": 2.0, "sfm": 3.0, "corrected_1": 1.5, "corrected_2": 0.75}
 MIN_SEPARATION_PX = 50.0   # two control points closer than this in the image don't fix roll
 RECOMMENDED_POINTS = 5     # enough to correct position with phone GPS (spike/MAPILLARY-FINDINGS.md)
 CLICK_SD_DEG = 0.3         # 1-sd angular error of a clicked control point (a few pixels, plus the map click)
