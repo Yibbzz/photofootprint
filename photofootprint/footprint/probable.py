@@ -8,15 +8,15 @@ Error model, from Mapillary measurements (spike/MAPILLARY-FINDINGS.md, five citi
   p_gross are off by anything (uniform over 360 deg): about 1 photo in 10 for raw phone compasses
   (orientation mix-ups, mounted phones). Corrected photos have no gross component.
 - position: normal in x and y with position_sd (GPS 1.4-4.3 m median by city).
-- pitch: normal with pitch_sd (phones rarely record pitch; 0 unless corrected, see below).
-Defaults for raw EXIF (heading_sd 14 deg, position_sd 2 m, pitch_sd 0, p_gross 0.10) were chosen on
+- pitch: normal with pitch_sd (phones rarely record pitch; 2 deg unless corrected, see below).
+Defaults for raw EXIF (heading_sd 14 deg, position_sd 2 m, pitch_sd 2 deg, p_gross 0.10). Heading,
+position and gross share were chosen on
 Wellington Mapillary photos in two stages (a grid on 120 map spots, six candidates on 300 more) and
-then tested on 300 fresh spots used for nothing else (spike/mapillary_calibration.py, CAL_SEED=3):
-expected calibration error 0.009, Brier skill 48 %, right photo in the top 3 52.7 % against 43.0 %
-from the recorded pose alone. On the same spots the earlier guesses (10 deg, 8 m, 5 deg) scored ECE
-0.016 and 44.3 %, and an interim choice (14 deg, 4 m, 2 deg) was under-confident (photos given 43 %
-showed the spot 59 % of the time). Pitch is 0 because that test cannot separate pitch error from
-camera height and lens; a photo whose pitch is known to be uncertain should set pitch_sd itself.
+then scored on 300 further spots (spike/mapillary_calibration.py, CAL_SEED=3; same photos, so this
+checks spot sampling, not other places): with pitch 0, ECE 0.009, Brier skill 48 %, right photo in
+the top 3 52.7 % against 43.0 % from the recorded pose alone; the earlier guesses (10 deg, 8 m, 5 deg)
+scored ECE 0.016 and 44.3 %. Pitch is NOT fitted: the test's truth assumes level photos (pitch 0),
+which favours pitch_sd 0 by construction, so pitch_sd keeps a conservative 2 deg.
 Sampling is reproducible: a fixed seed per photo, so footprints do not change between redraws.
 Samples whose camera positions round to the same POSITION_QUANTUM_M share their visibility.
 """
@@ -37,7 +37,7 @@ DEFAULT_SAMPLES = 50
 # photos were off by more than 45 deg, by city; 10 % is a middle value).
 P_GROSS = {"exif": 0.10, "inferred": 0.05, "manual": 0.02, "corrected_1": 0.0, "corrected_2": 0.0}
 PITCH_SD = {"corrected_1": 1.0, "corrected_2": 0.5}
-DEFAULT_PITCH_SD = 0.0
+DEFAULT_PITCH_SD = 2.0
 LEVELS = (0.9, 0.5, 0.1)
 
 
