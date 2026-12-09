@@ -167,3 +167,11 @@ def test_missing_focal_length_note(tmp_path):
     r = build_record(str(p))
     assert r.fov_source == "default"
     assert any("assumed 26" in n for n in r.notes)
+
+
+def test_gps_accuracy_tags(tmp_path):
+    p = make_jpeg(str(tmp_path / "acc.jpg"), tiff=standard_tiff(gps_error=4.5, gps_dop=1.2))
+    md = read_metadata(p)
+    assert md.gps_error_m == pytest.approx(4.5) and md.gps_dop == pytest.approx(1.2)
+    md = read_metadata(make_jpeg(str(tmp_path / "none.jpg"), tiff=standard_tiff()))
+    assert md.gps_error_m is None and md.gps_dop is None

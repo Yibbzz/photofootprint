@@ -16,6 +16,7 @@ from ..camera.intrinsics import DEFAULT_FOCAL_35MM
 from .scan import iter_photos, build_record
 
 from ..camera.correct import HEADING_SD
+from ..camera.uncertainty import position_sd
 
 WGS84 = QgsCoordinateReferenceSystem("EPSG:4326")
 
@@ -25,12 +26,13 @@ PHOTO_FIELDS = [
     ("datetime", compat.STRING), ("x", compat.DOUBLE), ("y", compat.DOUBLE),
     ("z", compat.DOUBLE), ("height_agl", compat.DOUBLE),
     ("heading", compat.DOUBLE), ("heading_ref", compat.STRING), ("heading_source", compat.STRING),
-    ("heading_sd", compat.DOUBLE),
+    ("heading_sd", compat.DOUBLE), ("heading_exif", compat.DOUBLE),
     ("pitch", compat.DOUBLE), ("pitch_source", compat.STRING), ("roll", compat.DOUBLE),
     ("hfov", compat.DOUBLE), ("vfov", compat.DOUBLE), ("focal_px", compat.DOUBLE),
     ("focal_mm", compat.DOUBLE), ("focal_35mm", compat.DOUBLE), ("sensor_w_mm", compat.DOUBLE),
     ("fov_source", compat.STRING), ("width", compat.INT), ("height", compat.INT),
-    ("gps_error_m", compat.DOUBLE), ("make", compat.STRING), ("model", compat.STRING),
+    ("gps_error_m", compat.DOUBLE), ("gps_dop", compat.DOUBLE),
+    ("position_sd", compat.DOUBLE), ("position_source", compat.STRING), ("make", compat.STRING), ("model", compat.STRING),
     ("status", compat.STRING), ("notes", compat.STRING),
 ]
 
@@ -156,16 +158,19 @@ class ImportPhotosAlgorithm(QgsProcessingAlgorithm):
 
         for i, r in enumerate(records):
             pt = transform.transform(QgsPointXY(r.lon, r.lat))
+            psd, psrc = position_sd(r.gps_error_m, r.gps_dop)
             values = {
                 "photo_id": r.photo_id, "path": stored_path(r.path, output), "type": r.type,
                 "datetime": r.datetime, "x": pt.x(), "y": pt.y(), "z": r.gps_alt,
                 "height_agl": r.height_agl, "heading": r.heading, "heading_ref": r.heading_ref,
                 "heading_source": r.heading_source,
-                "heading_sd": HEADING_SD["exif"] if r.heading is not None else None, "pitch": r.pitch,
+                "heading_sd": HEADING_SD["exif"] if r.heading is not None else None,
+                "heading_exif": r.heading, "pitch": r.pitch,
                 "pitch_source": r.pitch_source, "roll": r.roll, "hfov": r.hfov, "vfov": r.vfov,
                 "focal_px": r.focal_px, "focal_mm": r.focal_mm, "focal_35mm": r.focal_35mm,
                 "sensor_w_mm": r.sensor_w_mm, "fov_source": r.fov_source, "width": r.width,
-                "height": r.height, "gps_error_m": r.gps_error_m, "make": r.make,
+                "height": r.height, "gps_error_m": r.gps_error_m, "gps_dop": r.gps_dop,
+                "position_sd": psd, "position_source": psrc, "make": r.make,
                 "model": r.model, "status": r.status, "notes": "; ".join(r.notes),
             }
             f = QgsFeature()

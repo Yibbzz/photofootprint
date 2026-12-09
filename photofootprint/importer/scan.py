@@ -24,6 +24,7 @@ class PhotoRecord:
     lon: float
     gps_alt: Optional[float]
     gps_error_m: Optional[float]
+    gps_dop: Optional[float]
     datetime: Optional[str]
     make: Optional[str]
     model: Optional[str]
@@ -96,7 +97,7 @@ def build_record(path: str, eye_height: float = 1.6, default_pitch: float = 0.0,
         path=os.path.abspath(path),
         type=md.projection,
         lat=md.lat, lon=md.lon,
-        gps_alt=md.gps_alt, gps_error_m=md.gps_error_m,
+        gps_alt=md.gps_alt, gps_error_m=md.gps_error_m, gps_dop=md.gps_dop,
         datetime=md.datetime, make=md.make, model=md.model,
         width=md.width, height=md.height,
         heading=md.heading, heading_ref=md.heading_ref,

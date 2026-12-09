@@ -28,6 +28,7 @@ class PhotoMetadata:
     lon: Optional[float] = None
     gps_alt: Optional[float] = None
     gps_error_m: Optional[float] = None  # GPSHPositioningError, if recorded
+    gps_dop: Optional[float] = None      # GPSDOP, if recorded
     heading: Optional[float] = None      # degrees clockwise from north
     heading_ref: Optional[str] = None    # "T" true or "M" magnetic
     pitch: Optional[float] = None        # degrees, positive up (from XMP)
@@ -342,6 +343,7 @@ def _apply_tiff(md, buf):
     if alt is not None:
         md.gps_alt = -alt if _first(gps.get(5)) == 1 else alt
     md.gps_error_m = _num(gps.get(0x1F))
+    md.gps_dop = _num(gps.get(0x0B))
     heading = _num(gps.get(0x11))
     if heading is not None:
         md.heading = heading % 360.0
