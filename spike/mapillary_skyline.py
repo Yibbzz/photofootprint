@@ -26,6 +26,7 @@ N = int(sys.argv[5]); SEED = int(sys.argv[6]) if len(sys.argv) > 6 else 1
 # SHIFT_COLS set: that half-width without wrapping, results to skyline_shift<N>.json (review of 2026-12-09).
 WIDE = bool(os.environ.get("SHIFT_COLS"))
 SHIFT = int(os.environ.get("SHIFT_COLS", "12"))
+INLIER_DEG = float(os.environ.get("INLIER_DEG", "0.5"))   # wide search: columns within this agree
 TOKEN = os.environ["MAPILLARY_TOKEN"]
 os.makedirs(out_dir, exist_ok=True)
 EYE = 1.8            # camera height above ground, metres (phones and car mounts, 1.5-2.2)
@@ -184,10 +185,15 @@ for d in cands:
             if m.sum() < 15:
                 continue
             dv = np.median(ov[m] - a[m]); res = np.median(np.abs(ov[m] - a[m] - dv))
-            if best is None or res < best[2]:
-                best = (s, dv, res, int(m.sum()))
+            if WIDE:   # score by agreeing columns, so a shift cannot win by shrinking the overlap
+                tol = math.tan(math.radians(INLIER_DEG)) * f
+                score = -int((np.abs(ov[m] - a[m] - dv) < tol).sum())
+            else:
+                score = res
+            if best is None or score < best[4]:
+                best = (s, dv, res, int(m.sum()), score)
         if best:
-            s, dv, res, m = best
+            s, dv, res, m, _ = best
             deg_px = math.degrees(math.atan(1 / f))
             rec.update(heading_misfit_deg=round(s * (w / COLS) * deg_px, 2),
                        pitch_misfit_deg=round(dv * deg_px, 2), residual_deg=round(res * deg_px, 2),
