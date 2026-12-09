@@ -35,8 +35,9 @@ POSITION_QUANTUM_M = 1.0
 DEFAULT_SAMPLES = 50
 # Share of photos whose heading is wrong by anything, by heading source (Mapillary: 6-29 % of phone
 # photos were off by more than 45 deg, by city; 10 % is a middle value).
-P_GROSS = {"exif": 0.10, "inferred": 0.05, "manual": 0.02, "corrected_1": 0.0, "corrected_2": 0.0}
-PITCH_SD = {"corrected_1": 1.0, "corrected_2": 0.5}
+P_GROSS = {"exif": 0.10, "inferred": 0.05, "manual": 0.02, "skyline": 0.02, "corrected_1": 0.0,
+           "corrected_2": 0.0}
+PITCH_SD = {"skyline": 1.0, "corrected_1": 1.0, "corrected_2": 0.5}
 DEFAULT_PITCH_SD = 2.0
 LEVELS = (0.9, 0.5, 0.1)
 
