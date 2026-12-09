@@ -26,6 +26,9 @@ from qgis.PyQt.QtWidgets import (QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabe
 from .. import compat
 from ..camera.attrs import CameraSetup, camera_from_attributes
 from ..camera.correct import HEADING_SD, RECOMMENDED_POINTS, solve
+from ..camera.model import PinholeCamera, Pose
+from ..camera.skyline import RANGE_M as SKY_RANGE_M, check as skyline_check, column_us, load_photo, predicted_skyline
+from ..importer.exif import read_metadata
 from ..camera.uncertainty import (DEFAULT_POSITION_SD_M, INFERRED_WINDOW_MIN, PhotoInfo, heading_offset, inferred_heading,
                                   neighbours, parse_time)
 from ..footprint.algorithm import raster_path
@@ -116,6 +119,8 @@ class FootprintDock(QgsDockWidget):
         self._roll = None            # roll solved by a correction (no slider)
         self._moved = None           # camera (x, y) in the DEM CRS after a correction moved it
         self.correction = None       # last camera.correct.Correction
+        self.last_skyline = None     # last camera.skyline.SkylineResult
+        self._sky_applied = None     # (heading, pitch) the sliders were set to by a trusted skyline check
 
         # --- settings
         form = QFormLayout()
@@ -187,6 +192,13 @@ class FootprintDock(QgsDockWidget):
             "Takes a few seconds.")
         self.probable_button.clicked.connect(self.show_probable)
         buttons.addWidget(self.probable_button)
+        self.skyline_button = QPushButton("Check skyline")
+        self.skyline_button.setToolTip(
+            "Compare the skyline in the photo with the one the elevation model (a DSM with buildings) "
+            "predicts. Orange dashed: predicted at the current heading. Green: where it fits best. A "
+            "trusted fit moves the heading and pitch sliders; Save keeps it.")
+        self.skyline_button.clicked.connect(self.check_skyline)
+        buttons.addWidget(self.skyline_button)
 
         # --- lookup results
         self.results = QListWidget()
@@ -319,7 +331,7 @@ class FootprintDock(QgsDockWidget):
         self.pitch.set_value(setup.pitch)
         self._photo = (layer, feat.id(), setup, feat.geometry(), attrs)
         self.save_button.setEnabled(True)
-        self.apply_button.setEnabled(str(attrs.get("heading_source")) in ("corrected_1", "corrected_2")
+        self.apply_button.setEnabled(str(attrs.get("heading_source")) in ("corrected_1", "corrected_2", "skyline")
                                      and attrs.get("heading_exif") not in (None, "")
                                      and str(attrs.get("heading_exif")) != "NULL")
 
@@ -587,6 +599,8 @@ class FootprintDock(QgsDockWidget):
         self._roll = None
         self._moved = None
         self.correction = None
+        self.last_skyline = None
+        self._sky_applied = None
         for m in self.pick_markers:
             self.canvas.scene().removeItem(m)
         self.pick_markers = []
@@ -687,6 +701,72 @@ class FootprintDock(QgsDockWidget):
                             f"(marked inferred).")
         return [p.key for p in targets]
 
+    # ------------------------------------------------------------ skyline
+
+    def _sliders_hold_skyline(self):
+        if self._sky_applied is None:
+            return False
+        h, pch = self._sky_applied
+        return (abs((self.heading.value() - h + 180) % 360 - 180) < 0.05
+                and abs(self.pitch.value() - pch) < 0.05)
+
+    def check_skyline(self):
+        """Check the selected photo's heading against the DSM skyline; draw both skylines on the photo.
+        A trusted result sets the sliders. Returns the SkylineResult or None."""
+        if self._photo is None or self._dem is None:
+            self.status.setText("Select a photo and an elevation model first.")
+            return None
+        layer, _, setup, _, attrs = self._photo
+        if not isinstance(setup.camera, PinholeCamera):
+            self.status.setText("The skyline check works on ordinary photos, not 360 photos.")
+            return None
+        _, dem = self._dem
+        s = self.current_setup()
+        try:
+            prep = self._prepared()
+            x, y = self._moved if self._moved is not None else self._gps_xy()
+            win = dem.window(x, y, SKY_RANGE_M)
+            pose = Pose(x, y, prep.ground_z + s.height_agl, s.heading, s.pitch, s.roll)
+            path = resolve_photo_path(str(attrs.get("path") or ""), layer.source())
+            try:
+                orientation = read_metadata(path).orientation
+            except Exception:
+                orientation = 1
+            img = load_photo(path, orientation)
+            r = skyline_check(win, s.camera, pose, img)
+        except Exception as e:
+            self.status.setText(f"Can't check the skyline: {e}")
+            return None
+        us = column_us(s.camera, 240)
+        _, v_now, _ = predicted_skyline(win, s.camera, pose, us)
+        self.image.hide_line()
+        self.image.show_line("skyline_now", us, v_now, QColor(230, 85, 13), dashed=True)
+        self.last_skyline = r
+        if r is None:
+            self.status.setText("No skyline match: too little sky in the photo, nearby trees, or the "
+                                "elevation model has no buildings. The dashed line is the predicted skyline.")
+            return None
+        fit = Pose(x, y, pose.z, (s.heading + r.heading_offset_deg) % 360, s.pitch + r.pitch_offset_deg, s.roll)
+        _, v_fit, _ = predicted_skyline(win, s.camera, fit, us)
+        self.image.show_line("skyline_fit", us, v_fit, QColor(44, 160, 44))
+        change = f"heading {r.heading_offset_deg:+.1f}°, pitch {r.pitch_offset_deg:+.1f}°"
+        if r.trusted:
+            h = (self.heading.value() + r.heading_offset_deg) % 360
+            pch = self.pitch.value() + r.pitch_offset_deg
+            self.heading.set_value(h)
+            self.pitch.set_value(pch)
+            self._sky_applied = (self.heading.value(), self.pitch.value())
+            self.schedule_update()
+            self.status.setText(f"Skyline fits after {change} ({r.agreement:.0%} of sky columns agree, found "
+                                "the same from three starting headings). Sliders moved; Save to keep it.")
+        else:
+            why = ("another heading fits almost as well" if r.ambiguous
+                   else "checks from other starting headings disagreed")
+            self.status.setText(f"Best skyline fit is {change}, but it is not trusted ({why}). The sliders "
+                                "were not moved: compare the green line with the photo and set them by hand, "
+                                "or use Correct heading.")
+        return r
+
     # ------------------------------------------------------------ save
 
     def save(self):
@@ -695,13 +775,13 @@ class FootprintDock(QgsDockWidget):
         layer, fid, _, _, _ = self._photo
         names = [f.name() for f in layer.fields()]
         c = self.correction
-        source = c.source if c is not None else "manual"
+        source = c.source if c is not None else ("skyline" if self._sliders_hold_skyline() else "manual")
         values = {"heading": round(self.heading.value(), 2), "heading_source": source,
                   "pitch": round(self.pitch.value(), 2), "pitch_source": source}
         if self._roll is not None:
             values["roll"] = round(self._roll, 2)
         if "heading_sd" in names:   # layers imported before M4 lack it; it is optional
-            values["heading_sd"] = round(c.heading_sd if c is not None else HEADING_SD["manual"], 2)
+            values["heading_sd"] = round(c.heading_sd if c is not None else HEADING_SD[source], 2)
         missing = [n for n in values if n not in names]
         if missing:
             self.status.setText(f"Can't save: the layer has no {', '.join(missing)} field.")

@@ -14,6 +14,7 @@ from ..paths import resolve_photo_path
 from ..terrain.dem import Dem
 from .attrs import camera_from_attributes
 from .correct import HEADING_SD
+from .uncertainty import INFERRED_WINDOW_MIN, PhotoInfo, parse_time, propagate
 from .model import PinholeCamera, Pose
 from .skyline import RANGE_M, check, load_photo
 
@@ -34,7 +35,7 @@ def ground_height(dsm_win, dtm, x, y):
 
 
 class SkylineCheckAlgorithm(QgsProcessingAlgorithm):
-    PHOTOS, DEM, DTM, APPLY, OUTPUT = "PHOTOS", "DEM", "DTM", "APPLY", "OUTPUT"
+    PHOTOS, DEM, DTM, APPLY, PROPAGATE, OUTPUT = "PHOTOS", "DEM", "DTM", "APPLY", "PROPAGATE", "OUTPUT"
 
     def name(self):
         return "skylinecheck"
@@ -52,7 +53,12 @@ class SkylineCheckAlgorithm(QgsProcessingAlgorithm):
                 "3 degrees of the reconstructed heading 80-100 % of the time, but only a few percent of "
                 "photos got one.\n\nThe output is a copy of the photo layer with the check's results. "
                 "With 'Apply trusted corrections', trusted photos also get the corrected heading and "
-                "pitch (heading_source 'skyline'); the compass value stays in heading_exif.")
+                "pitch (heading_source 'skyline'); the compass value stays in heading_exif.\n\n"
+                f"With 'Also correct nearby photos', each applied correction is carried to photos from the "
+                f"same phone taken within {INFERRED_WINDOW_MIN:g} minute(s) that still have their compass "
+                "heading (a phone's compass error changes slowly). They are marked 'inferred', with an "
+                "uncertainty that grows with the time between the photos; each takes the nearest "
+                "corrected photo in time.")
 
     def createInstance(self):
         return SkylineCheckAlgorithm()
@@ -63,6 +69,8 @@ class SkylineCheckAlgorithm(QgsProcessingAlgorithm):
         self.addParameter(QgsProcessingParameterRasterLayer(self.DTM, "Ground model (DTM) for camera height",
                                                             optional=True))
         self.addParameter(QgsProcessingParameterBoolean(self.APPLY, "Apply trusted corrections", defaultValue=False))
+        self.addParameter(QgsProcessingParameterBoolean(self.PROPAGATE, "Also correct nearby photos (needs Apply)",
+                                                        defaultValue=True))
         self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT, "Photos with skyline check",
                                                             type=compat.SOURCE_POINT))
 
@@ -72,6 +80,7 @@ class SkylineCheckAlgorithm(QgsProcessingAlgorithm):
         dem_layer = self.parameterAsRasterLayer(parameters, self.DEM, context)
         dtm_layer = self.parameterAsRasterLayer(parameters, self.DTM, context)
         apply = self.parameterAsBool(parameters, self.APPLY, context)
+        spread = apply and self.parameterAsBool(parameters, self.PROPAGATE, context)
         if source is None or dem_layer is None:
             raise QgsProcessingException("A photo layer and a surface model are required.")
         dem_crs = dem_layer.crs()
@@ -92,7 +101,8 @@ class SkylineCheckAlgorithm(QgsProcessingAlgorithm):
         to_dem = QgsCoordinateTransform(source.sourceCrs(), dem_crs, context.transformContext())
         names = [f.name() for f in fields]
         total = source.featureCount() or 1
-        stats = {"answered": 0, "trusted": 0, "applied": 0}
+        stats = {"answered": 0, "trusted": 0, "applied": 0, "inferred": 0}
+        rows, sources = [], []        # (feature, output attributes); (PhotoInfo, offset) of applied photos
         for i, feat in enumerate(source.getFeatures()):
             if feedback.isCanceled():
                 break
@@ -121,15 +131,29 @@ class SkylineCheckAlgorithm(QgsProcessingAlgorithm):
                             out["pitch_source"] = "skyline"
                         stats["applied"] += 1
                         note += ", applied"
+                        info = _info(feat.id(), out)
+                        if info.heading_exif is not None and info.time is not None:
+                            sources.append((info, (float(out["heading"]) - info.heading_exif + 180) % 360 - 180))
             out["sky_note"] = note
+            rows.append((feat, out))
+        if spread and sources and "heading_exif" in names:
+            carried = propagate(sources, [_info(feat.id(), out) for feat, out in rows])
+            for feat, out in rows:
+                if feat.id() in carried:
+                    h, src, sd = carried[feat.id()]
+                    out.update(heading=round(h, 2), heading_source=src, heading_sd=sd)
+                    out["sky_note"] = (out["sky_note"] + "; " if out["sky_note"] else "") + "heading inferred from a nearby skyline correction"
+                    stats["inferred"] += 1
+        for feat, out in rows:
             f = QgsFeature(fields)
             f.setGeometry(feat.geometry())
             f.setAttributes([out.get(n) for n in names])
             sink.addFeature(f, QgsFeatureSink.FastInsert)
         feedback.pushInfo(f"Skyline check: {stats['answered']} photos answered, {stats['trusted']} trusted, "
-                          f"{stats['applied']} corrections applied, of {source.featureCount()}.")
+                          f"{stats['applied']} corrections applied, {stats['inferred']} nearby photos inferred, "
+                          f"of {source.featureCount()}.")
         return {self.OUTPUT: dest, "ANSWERED": stats["answered"], "TRUSTED": stats["trusted"],
-                "APPLIED": stats["applied"]}
+                "APPLIED": stats["applied"], "INFERRED": stats["inferred"]}
 
     def _check_one(self, attrs, feat, source, dsm, dtm, to_dem, dem_crs, layer_source, context):
         """(note, result or None). Never raises: one bad photo must not stop the batch."""
@@ -161,3 +185,16 @@ class SkylineCheckAlgorithm(QgsProcessingAlgorithm):
             return ("no skyline found (too little sky, or nearby trees)" if r is None else ""), r
         except Exception as e:
             return f"error: {e}", None
+
+
+def _num(v):
+    try:
+        v = float(v)
+        return v if v == v else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _info(key, a):
+    return PhotoInfo(key, a.get("make"), a.get("model"), parse_time(a.get("datetime")), _num(a.get("heading_exif")),
+                     str(a.get("heading_source")))

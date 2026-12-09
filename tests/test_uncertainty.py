@@ -49,3 +49,18 @@ def test_inferred_heading_applies_offset():
     assert h == pytest.approx(5.0) and source == "inferred" and sd == pytest.approx(6.0)
     assert inferred_heading(_p("c", 60), 15.0, a.time)[2] == pytest.approx(16.0)   # grows with the gap
     assert inferred_heading(_p("c", 60), 15.0)[2] == pytest.approx(16.0)           # no source time: full window
+
+
+def test_propagate_takes_the_nearest_source_in_time():
+    from datetime import datetime, timedelta
+    from photofootprint.camera.uncertainty import PhotoInfo, propagate
+    t0 = datetime(2026, 5, 1, 12, 0, 0)
+    mk = lambda k, s, src="exif", h=100.0: PhotoInfo(k, "Apple", "iPhone 13", t0 + timedelta(seconds=s), h, src)
+    a, b = mk("a", 0, "skyline"), mk("b", 50, "skyline")
+    photos = [a, b, mk("n1", 10), mk("n2", 45), mk("far", 200), mk("manual", 20, "manual"),
+              PhotoInfo("other", "Samsung", "S21", t0, 100.0, "exif")]
+    out = propagate([(a, 10.0), (b, -20.0)], photos)
+    assert set(out) == {"n1", "n2"}
+    assert out["n1"][0] == 110.0 and out["n2"][0] == 80.0      # n1 nearer a, n2 nearer b
+    assert out["n1"][1] == "inferred"
+    assert out["n1"][2] == 6.0 and out["n2"][2] == 5.0          # sd grows with the gap (10 s, 5 s)
