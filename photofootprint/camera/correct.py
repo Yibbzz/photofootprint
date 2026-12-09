@@ -1,19 +1,24 @@
-"""Correct a photo's heading (and pitch, roll) from control points. NumPy only, no QGIS.
+"""Correct a photo's heading, pitch, roll and position from control points. NumPy only, no QGIS.
 
-A control point pairs a pixel (u, v) in the photo with the world point (x, y, z) it shows. The camera
-position is kept; the angles are solved so that each pixel's ray points at its world point, by least
-squares on the angle between them (Gauss-Newton, numeric Jacobian). This works for pinhole and 360
-cameras alike, and the residual comes out directly in degrees.
+A control point pairs a pixel (u, v) in the photo with the world point (x, y, z) it shows. The angles,
+and with enough points the horizontal camera position, are solved so that each pixel's ray points at
+its world point: least squares on the angle between them (Gauss-Newton, numeric Jacobian), so it works
+for pinhole and 360 cameras alike and the residual comes out in degrees.
 
-  1 point:  heading and pitch (two equations, two unknowns; roll kept)
-  2+ points: heading, pitch and roll
+  1 point:   heading and pitch (roll and position kept)
+  2 points:  heading, pitch and roll (if the points are well apart in the image); with a position
+             uncertainty given, heading, pitch and position instead (roll kept)
+  3+ points: heading, pitch, roll and, with a position uncertainty given, position
 
+Position is anchored to the GPS fix by a prior (its 1-sd position_sd), so few or sloppy points cannot
+pull the camera far. Measured on Mapillary (spike/MAPILLARY-FINDINGS.md), GPS error moves the ranking
+more than compass error at 20-80 m, which is why position is worth solving.
 Headings here are on the same grid as the camera position (see geo.py); the caller converts.
 """
 
 import math
 from dataclasses import dataclass
-from typing import Sequence, Tuple
+from typing import Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -23,6 +28,8 @@ from .model import Pose, pixel_to_ray
 # Inferred headings depend on the time gap: see uncertainty.inferred_sd.
 HEADING_SD = {"exif": 10.0, "manual": 5.0, "corrected_1": 1.5, "corrected_2": 0.75}
 MIN_SEPARATION_PX = 50.0   # two control points closer than this in the image don't fix roll
+RECOMMENDED_POINTS = 5     # enough to correct position with phone GPS (spike/MAPILLARY-FINDINGS.md)
+CLICK_SD_DEG = 0.3         # 1-sd angular error of a clicked control point (a few pixels, plus the map click)
 
 
 @dataclass(frozen=True)
@@ -34,6 +41,15 @@ class Correction:
     rms_deg: float        # angle between each corrected pixel ray and its world point, RMS
     max_deg: float
     solved: Tuple[str, ...]
+    heading_change: float = 0.0   # solved minus starting heading, wrapped to +-180 deg
+    x: float = None       # camera position after correction (unchanged unless position was solved)
+    y: float = None
+    moved_m: float = 0.0
+    position_sd: float = None   # 1-sd horizontal position uncertainty after correction, if solved
+
+    @property
+    def position_solved(self) -> bool:
+        return "x" in self.solved
 
     @property
     def source(self) -> str:
@@ -66,34 +82,80 @@ def angular_errors(camera, centre, heading, pitch, roll, pairs) -> np.ndarray:
 
 
 def solve(camera, centre, heading: float, pitch: float, roll: float,
-          pairs: Sequence[Tuple[float, float, float, float, float]], iterations: int = 30) -> Correction:
-    """pairs: (u, v, x, y, z) per control point. Starts from the current angles (EXIF or slider)."""
+          pairs: Sequence[Tuple[float, float, float, float, float]], position_sd: Optional[float] = None,
+          iterations: int = 30) -> Correction:
+    """pairs: (u, v, x, y, z) per control point. Starts from the current angles (EXIF or slider) and
+    position. position_sd (metres, 1 sd): give it to let 2+ points also move the camera horizontally,
+    anchored to where it started."""
     pairs = np.asarray(pairs, float).reshape(-1, 5)
-    centre = np.asarray(centre, float)
+    c0 = np.asarray(centre, float)
     n = len(pairs)
     if n == 0:
         raise ValueError("no control points")
-    if np.any(np.linalg.norm(pairs[:, 2:5] - centre, axis=1) < 1e-6):
+    if np.any(np.linalg.norm(pairs[:, 2:5] - c0, axis=1) < 1e-6):
         raise ValueError("a control point is at the camera")
-    free = ("heading", "pitch")
-    if n >= 2:
-        sep = max(math.hypot(*(pairs[i, :2] - pairs[j, :2])) for i in range(n) for j in range(i + 1, n))
-        if sep >= MIN_SEPARATION_PX:
-            free = ("heading", "pitch", "roll")
-    idx = [("heading", "pitch", "roll").index(f) for f in free]
-    x = np.array([heading, pitch, roll], float)
-    for _ in range(iterations):
-        r = _residual(camera, centre, x, pairs)
-        J = np.empty((len(r), len(idx)))
-        for k, i in enumerate(idx):
-            dx = np.zeros(3); dx[i] = 1e-4
-            J[:, k] = (_residual(camera, centre, x + dx, pairs) - r) / 1e-4
-        step, *_ = np.linalg.lstsq(J, -r, rcond=None)
-        step = np.clip(step, -30.0, 30.0)          # keep early steps sane when the start is far off
-        x[idx] += step
-        if np.max(np.abs(step)) < 1e-7:
-            break
-    x[1] = max(-90.0, min(90.0, x[1]))
-    err = angular_errors(camera, centre, *x, pairs)
-    return Correction(float(x[0] % 360.0), float(x[1]), float(x[2]), n,
-                      float(np.sqrt(np.mean(err ** 2))), float(err.max()), free)
+    separated = n >= 2 and max(math.hypot(*(pairs[i, :2] - pairs[j, :2]))
+                               for i in range(n) for j in range(i + 1, n)) >= MIN_SEPARATION_PX
+    move = position_sd is not None and position_sd > 0 and n >= 2 and separated
+    free = ["heading", "pitch"]
+    if separated and (n >= 3 or not move):
+        free.append("roll")
+    if move:
+        free += ["x", "y"]
+    names = ("heading", "pitch", "roll", "x", "y")
+    idx = [names.index(f) for f in free]
+    steps = {0: 1e-4, 1: 1e-4, 2: 1e-4, 3: 1e-3, 4: 1e-3}
+    ang = math.radians(CLICK_SD_DEG)
+
+    def residual(p):
+        c = c0 + np.array([p[3], p[4], 0.0])
+        rays, d = _angles(camera, c, p[:3], pairs)
+        r = ((rays - d) / ang).ravel()
+        if move:
+            r = np.concatenate([r, [p[3] / position_sd, p[4] / position_sd]])
+        return r
+
+    n_ang = sum(1 for i in idx if i < 3)
+
+    def gauss_newton(p):
+        J = None
+        for _ in range(iterations):
+            r = residual(p)
+            J = np.empty((len(r), len(idx)))
+            for k, i in enumerate(idx):
+                dp = np.zeros(5); dp[i] = steps[i]
+                J[:, k] = (residual(p + dp) - r) / steps[i]
+            step, *_ = np.linalg.lstsq(J, -r, rcond=None)
+            step[:n_ang] = np.clip(step[:n_ang], -30.0, 30.0)
+            p[idx] += step
+            if np.max(np.abs(step)) < 1e-7:
+                break
+        return p, J, float(np.sum(residual(p) ** 2))
+
+    # Several starts: the given heading, the bearing to the points, and every 45 deg. A compass can be
+    # off by 90 deg or more (Mapillary: about 1 photo in 10), and from there Gauss-Newton can settle in
+    # a wrong minimum, especially when it may also move the camera. Keep the best fit; prefer the
+    # given heading's result when it is as good (within 1 %).
+    bearing = math.degrees(math.atan2(*(pairs[:, 2:4].mean(axis=0) - c0[:2]))) % 360.0
+    starts = [heading, bearing] + [(heading + k * 45.0) % 360.0 for k in range(1, 8)]
+    best = None
+    for h0 in starts:
+        cand = gauss_newton(np.array([h0, pitch, roll, 0.0, 0.0], float))
+        if best is None or cand[2] < best[2] * 0.99:
+            best = cand
+    p, J, _ = best
+    p[1] = max(-90.0, min(90.0, p[1]))
+    c = c0 + np.array([p[3], p[4], 0.0])
+    err = angular_errors(camera, c, *p[:3], pairs)
+    psd = None
+    if move:
+        try:
+            cov = np.linalg.inv(J.T @ J)
+            ix, iy = free.index("x"), free.index("y")
+            psd = float(math.sqrt((cov[ix, ix] + cov[iy, iy]) / 2))
+        except np.linalg.LinAlgError:
+            psd = position_sd
+    return Correction(float(p[0] % 360.0), float(p[1]), float(p[2]), n,
+                      float(np.sqrt(np.mean(err ** 2))), float(err.max()), tuple(free),
+                      float((p[0] - heading + 180.0) % 360.0 - 180.0),
+                      float(c[0]), float(c[1]), float(math.hypot(p[3], p[4])), psd)

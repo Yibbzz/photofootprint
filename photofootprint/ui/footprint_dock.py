@@ -25,8 +25,8 @@ from qgis.PyQt.QtWidgets import (QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabe
 
 from .. import compat
 from ..camera.attrs import CameraSetup, camera_from_attributes
-from ..camera.correct import HEADING_SD, solve
-from ..camera.uncertainty import (INFERRED_WINDOW_MIN, PhotoInfo, heading_offset, inferred_heading,
+from ..camera.correct import HEADING_SD, RECOMMENDED_POINTS, solve
+from ..camera.uncertainty import (DEFAULT_POSITION_SD_M, INFERRED_WINDOW_MIN, PhotoInfo, heading_offset, inferred_heading,
                                   neighbours, parse_time)
 from ..footprint.algorithm import raster_path
 from ..footprint.compute import prepare, timed_footprint
@@ -79,6 +79,21 @@ class _AngleControl(QWidget):
             w.blockSignals(False)
 
 
+LARGE_HEADING_CHANGE_DEG = 45.0
+
+
+def point_advice(n):
+    """What n control points correct, and what more would add (spike/MAPILLARY-FINDINGS.md: with phone
+    GPS, about 5 points are needed to correct the camera position as well as the direction)."""
+    if n >= RECOMMENDED_POINTS:
+        return f" Points: {n}/{RECOMMENDED_POINTS}: direction and position corrected."
+    if n == 1:
+        return (f" Points: 1/{RECOMMENDED_POINTS}. One point corrects where the photo points, not where it "
+                "was taken; add more, spread across the photo, to correct the position too.")
+    return (f" Points: {n}/{RECOMMENDED_POINTS}: position partly corrected; "
+            f"{RECOMMENDED_POINTS - n} more, spread across the photo, to finish.")
+
+
 class FootprintDock(QgsDockWidget):
     def __init__(self, iface, parent=None):
         super().__init__("PhotoFootprint", parent)
@@ -97,6 +112,7 @@ class FootprintDock(QgsDockWidget):
         self._pairs = []             # control points (u, v, x, y, z), DEM CRS
         self._pending_px = None      # photo pixel waiting for its map click
         self._roll = None            # roll solved by a correction (no slider)
+        self._moved = None           # camera (x, y) in the DEM CRS after a correction moved it
         self.correction = None       # last camera.correct.Correction
 
         # --- settings
@@ -341,13 +357,27 @@ class FootprintDock(QgsDockWidget):
         dem_layer, dem = self._dem
         layer, fid, setup, geom, _ = self._photo
         max_range = self.range_spin.value()
-        key = (layer.id(), fid, dem_layer.id(), max_range, setup.height_agl)
+        key = (layer.id(), fid, dem_layer.id(), max_range, setup.height_agl, self._moved)
         if key != self._prep_key:
-            tr = QgsCoordinateTransform(layer.crs(), dem_layer.crs(), QgsProject.instance())
-            pt = tr.transform(geom.asPoint())
-            self._prep = prepare(dem, pt.x(), pt.y(), setup.height_agl, max_range)
+            x, y = self._moved if self._moved is not None else self._gps_xy()
+            self._prep = prepare(dem, x, y, setup.height_agl, max_range)
             self._prep_key = key
         return self._prep
+
+    def _gps_xy(self):
+        """The photo's recorded position in the DEM CRS."""
+        layer, _, _, geom, _ = self._photo
+        tr = QgsCoordinateTransform(layer.crs(), self._dem[0].crs(), QgsProject.instance())
+        pt = tr.transform(geom.asPoint())
+        return pt.x(), pt.y()
+
+    def _position_sd(self):
+        v = self._photo[4].get("position_sd")
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            return DEFAULT_POSITION_SD_M
+        return v if v > 0 and v == v else DEFAULT_POSITION_SD_M
 
     def update_footprint(self):
         if self._photo is None:
@@ -486,7 +516,9 @@ class FootprintDock(QgsDockWidget):
                 return
             self.find_button.setChecked(False)
             self.status.setText("Click a spot in the photo that you can also find on the map "
-                                "(a corner, post or junction, ideally far away and near the ground).")
+                                "(a corner, post or junction, ideally far away and near the ground). "
+                                "1 point fixes where the photo points; 5, spread across the photo, "
+                                "also fix where it was taken.")
         else:
             self._pending_px = None
             if self.canvas.mapTool() is self.pick_tool:
@@ -496,6 +528,7 @@ class FootprintDock(QgsDockWidget):
         self._pairs = []
         self._pending_px = None
         self._roll = None
+        self._moved = None
         self.correction = None
         for m in self.pick_markers:
             self.canvas.scene().removeItem(m)
@@ -516,11 +549,13 @@ class FootprintDock(QgsDockWidget):
             prep = self._prepared()
             z = prep.window.value_at(pt.x(), pt.y())
             s = self.current_setup()
-            centre = camera_centre(prep.window, prep.x, prep.y, s.height_agl)
+            gx, gy = self._gps_xy()                     # the GPS fix anchors the position, always
+            centre = camera_centre(prep.window, gx, gy, s.height_agl)
             if z is None or centre is None:
                 raise ValueError("that spot is outside the elevation model around this photo")
             pairs = self._pairs + [(*self._pending_px, pt.x(), pt.y(), float(z))]
-            c = solve(s.camera, centre, s.heading if s.heading is not None else 0.0, s.pitch, s.roll, pairs)
+            c = solve(s.camera, centre, s.heading if s.heading is not None else 0.0, s.pitch, s.roll, pairs,
+                      position_sd=self._position_sd())
         except Exception as e:
             self.status.setText(f"Can't use that point: {e}")
             return None
@@ -536,12 +571,17 @@ class FootprintDock(QgsDockWidget):
         self.pitch.set_value(c.pitch)
         if "roll" in c.solved:
             self._roll = c.roll
+        self._moved = (c.x, c.y) if c.position_solved else None
         self.update_footprint()
         roll = f", roll {c.roll:.1f}°" if "roll" in c.solved else ""
-        more = "" if len(pairs) > 1 else " Add a second point, well apart in the photo, to fix roll."
+        moved = f", camera moved {c.moved_m:.1f} m" if c.position_solved else ""
+        more = point_advice(len(pairs))
+        if abs(c.heading_change) > LARGE_HEADING_CHANGE_DEG:
+            more += (f" Check: this turns the photo {c.heading_change:+.0f}° from its compass heading; "
+                     "make sure each photo click matches its map click.")
         self.status.setText(
             f"Corrected from {len(pairs)} point(s): heading {self.heading.value():.1f}°, "
-            f"pitch {c.pitch:.1f}°{roll}; fit within {c.rms_deg:.2f}° (RMS). Save to keep it.{more}")
+            f"pitch {c.pitch:.1f}°{roll}{moved}; fit within {c.rms_deg:.2f}° (RMS). Save to keep it.{more}")
         return c
 
     def _info(self, f, names):
@@ -609,14 +649,28 @@ class FootprintDock(QgsDockWidget):
         if missing:
             self.status.setText(f"Can't save: the layer has no {', '.join(missing)} field.")
             return
-        was_editing = layer.isEditable()
-        if was_editing:
+        geom = None
+        if c is not None and c.position_solved and self._moved is not None:
+            tr = QgsCoordinateTransform(self._dem[0].crs(), layer.crs(), QgsProject.instance())
+            moved = tr.transform(QgsPointXY(*self._moved))
+            geom = QgsGeometry.fromPointXY(moved)
+            for name, value in (("position_sd", round(c.position_sd, 2)), ("position_source", "corrected"),
+                                ("x", moved.x()), ("y", moved.y())):   # x, y mirror the point
+                if name in names:      # optional: layers imported before M4 lack them
+                    values[name] = value
+
+        def write():
             for name, value in values.items():
                 layer.changeAttributeValue(fid, layer.fields().indexOf(name), value)
+            if geom is not None:
+                layer.changeGeometry(fid, geom)
+
+        was_editing = layer.isEditable()
+        if was_editing:
+            write()
         else:
             with edit(layer):
-                for name, value in values.items():
-                    layer.changeAttributeValue(fid, layer.fields().indexOf(name), value)
+                write()
         self.load_selected()
         note = "saved" if not was_editing else "changed; save the layer's edits to keep it"
         self.photo_label.setText(f"{self.photo_label.text()} ({note})")
