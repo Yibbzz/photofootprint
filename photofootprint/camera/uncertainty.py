@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Iterable, List, Optional, Tuple
 
 
-DEFAULT_POSITION_SD_M = 8.0
+DEFAULT_POSITION_SD_M = 2.0
 M_PER_DOP = 5.0          # rough horizontal error per unit of DOP for phone GNSS
 POSITION_SD_RANGE = (1.0, 100.0)
 # Measured on 34k Mapillary images (spike/MAPILLARY-FINDINGS.md): the change in compass error between

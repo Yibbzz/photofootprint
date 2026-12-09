@@ -30,8 +30,10 @@ from ..camera.uncertainty import (DEFAULT_POSITION_SD_M, INFERRED_WINDOW_MIN, Ph
                                   neighbours, parse_time)
 from ..footprint.algorithm import raster_path
 from ..footprint.compute import prepare, timed_footprint
+from ..footprint.probable import (DEFAULT_SAMPLES, photo_seed, probable_footprint,
+                                  uncertainty_from_attributes)
 from ..geo import to_grid, true_north_offset
-from ..lookup.algorithm import photos_in_crs
+from ..lookup.algorithm import DEFAULT_LOOKUP_SAMPLES, photos_in_crs
 from ..lookup.rank import camera_centre, find_photos, image_to_ground
 from ..paths import resolve_photo_path
 from ..terrain.dem import Dem
@@ -178,6 +180,13 @@ class FootprintDock(QgsDockWidget):
             "with an uncertainty that grows with the time between the photos.")
         self.apply_button.clicked.connect(self.apply_to_neighbours)
         buttons.addWidget(self.apply_button)
+        self.probable_button = QPushButton("Probable footprint")
+        self.probable_button.setToolTip(
+            "Where this photo probably looks, given its compass and GPS uncertainty: dark blue is "
+            "shown in at least half of the sampled poses, light blue in at least 1 in 10. "
+            "Takes a few seconds.")
+        self.probable_button.clicked.connect(self.show_probable)
+        buttons.addWidget(self.probable_button)
 
         # --- lookup results
         self.results = QListWidget()
@@ -217,6 +226,14 @@ class FootprintDock(QgsDockWidget):
         self.raw_band.setFillColor(QColor(0, 0, 0, 0))
         self.raw_band.setLineStyle(compat.DASH_LINE)
         self.raw_band.setWidth(1)
+        # probable footprint (M5): sequential blue, light = possible, dark = likely
+        self.prob_bands = {}
+        for level, rgb in ((0.1, (182, 213, 248)), (0.5, (81, 156, 237))):
+            band = QgsRubberBand(self.canvas, compat.GEOM_POLYGON)
+            band.setColor(QColor(*rgb, 0))
+            band.setFillColor(QColor(*rgb, 110))
+            self.prob_bands[level] = band
+        self.last_probable = None
         self.hit_marker = self._marker(QColor(255, 220, 0), "ICON_X")
         self.lookup_marker = self._marker(QColor(49, 130, 189), "ICON_CROSS")
         self.pick_markers = []
@@ -277,6 +294,7 @@ class FootprintDock(QgsDockWidget):
         layer = self._watched
         self._photo = None
         self._reset_correction()
+        self.clear_probable()           # a new photo: the old probable footprint no longer applies
         self.save_button.setEnabled(False)
         self.apply_button.setEnabled(False)
         self.hit_marker.setVisible(False)
@@ -413,6 +431,42 @@ class FootprintDock(QgsDockWidget):
     def clear_bands(self):
         self.visible_band.reset(compat.GEOM_POLYGON)
         self.raw_band.reset(compat.GEOM_POLYGON)
+        self.clear_probable()
+
+    def clear_probable(self):
+        for band in self.prob_bands.values():
+            band.reset(compat.GEOM_POLYGON)
+        self.last_probable = None
+
+    def show_probable(self):
+        """Probable footprint of the selected photo at the current angles and position."""
+        if self._photo is None or self._dem is None:
+            self.status.setText("Select a photo and an elevation model first.")
+            return None
+        dem_layer, dem = self._dem
+        attrs = dict(self._photo[4])
+        if self.correction is not None:          # unsaved correction: use its narrower uncertainty
+            attrs["heading_source"] = self.correction.source
+            attrs["heading_sd"] = self.correction.heading_sd
+            if self.correction.position_sd is not None:
+                attrs["position_sd"] = self.correction.position_sd
+        u = uncertainty_from_attributes(attrs)
+        x, y = self._moved if self._moved is not None else self._gps_xy()
+        try:
+            pf = probable_footprint(dem, x, y, self.current_setup(), u, self.range_spin.value(),
+                                    DEFAULT_SAMPLES, seed=photo_seed(attrs.get("photo_id") or self._photo[1]))
+        except Exception as e:
+            self.status.setText(f"No probable footprint: {e}")
+            return None
+        for level, band in self.prob_bands.items():
+            self._set_band(band, pf.contour_wkt(level), dem_layer.crs())
+        self.last_probable = pf
+        self.status.setText(
+            f"Probable footprint from {pf.samples} sampled poses (compass ±{u.heading_sd:g}°, "
+            f"{u.p_gross:.0%} chance it is wrong by anything; GPS ±{u.position_sd:g} m): "
+            f"{pf.area_at_least(0.5):,.0f} m² shown at least half the time, "
+            f"{pf.area_at_least(0.1):,.0f} m² at least 1 in 10.")
+        return pf
 
     # ------------------------------------------------------------ image -> map
 
@@ -469,10 +523,11 @@ class FootprintDock(QgsDockWidget):
         pt = tr.transform(point)
         max_range = self.range_spin.value()
         photos, attrs = photos_in_crs(layer, dem_layer.crs(), QgsProject.instance())  # grid headings
-        photos = [p for p in photos if math.hypot(p.x - pt.x(), p.y - pt.y()) <= max_range]
+        extra = max((3.0 * p.uncertainty.position_sd for p in photos), default=0.0)
+        photos = [p for p in photos if math.hypot(p.x - pt.x(), p.y - pt.y()) <= max_range + extra]
         try:
-            win = dem.window(pt.x(), pt.y(), max_range + 5 * dem.res)
-            matches = find_photos(win, pt.x(), pt.y(), photos, max_range)
+            win = dem.window(pt.x(), pt.y(), max_range + extra + 5 * dem.res)
+            matches = find_photos(win, pt.x(), pt.y(), photos, max_range, samples=DEFAULT_LOOKUP_SAMPLES)
         except ValueError as e:
             self.status.setText(f"Can't look up that spot: {e}")
             return []
@@ -487,11 +542,13 @@ class FootprintDock(QgsDockWidget):
         for rank, m in enumerate(matches, 1):
             name = attrs[m.key].get("photo_id") or m.key
             item = QListWidgetItem(
-                f"{rank}. {name}: {m.distance_m:.0f} m away, {m.gsd_cm:.1f} cm/px"
+                f"{rank}. {name}: {m.probability:.0%} likely, {m.distance_m:.0f} m away, {m.gsd_cm:.1f} cm/px"
                 + ("" if m.off_centre < 0.6 else ", near the edge"))
             item.setData(USER_ROLE, (m.key, m.u, m.v))
             self.results.addItem(item)
-        self.status.setText(f"{len(matches)} photo(s) show this spot. Opened the best one.")
+        sure = sum(m.probability >= 0.9 for m in matches)
+        self.status.setText(f"{len(matches)} photo(s) may show this spot, {sure} almost certainly "
+                            "(given their compass and GPS uncertainty). Opened the best one.")
         self._open_result(self.results.item(0))
         return matches
 
@@ -680,5 +737,6 @@ class FootprintDock(QgsDockWidget):
         self._toggle_find_tool(False)
         self._reset_correction()
         self._photo_layer_changed(None)
-        for item in (self.visible_band, self.raw_band, self.hit_marker, self.lookup_marker):
+        for item in (self.visible_band, self.raw_band, self.hit_marker, self.lookup_marker,
+                     *self.prob_bands.values()):
             self.canvas.scene().removeItem(item)

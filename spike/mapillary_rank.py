@@ -54,6 +54,14 @@ def nztm(lonlat):
 import os
 LON, LAT = map(float, os.environ.get("CONV_LONLAT", "174.778,-41.32").split(","))
 YEARS = tuple(int(y) for y in os.environ.get("YEARS", "2019,2020,2021").split(","))
+# Optional filters (environment): EXCLUDE_MAKES (comma list, case-insensitive substrings, e.g. action
+# cameras), CREATORS (jsonl of id -> creator) with CAP (max photos per contributor, random sample).
+EXCLUDE = [m.strip().lower() for m in os.environ.get("EXCLUDE_MAKES", "").split(",") if m.strip()]
+CAP = int(os.environ.get("CAP", "0"))
+CREATOR = {}
+if os.environ.get("CREATORS"):
+    for _l in open(os.environ["CREATORS"]):
+        _d = json.loads(_l); CREATOR[_d["id"]] = (_d.get("creator") or {}).get("id")
 ax, ay = nztm((LON, LAT)); bx, by = nztm((LON, LAT + 0.001))
 OFFSET = math.degrees(math.atan2(bx - ax, by - ay))
 
@@ -71,6 +79,8 @@ for line in open(images):
         continue
     if not d.get("geometry") or not d.get("computed_geometry"):
         continue
+    if EXCLUDE and any(m in (d.get("make") or "").lower() for m in EXCLUDE):
+        continue
     if time.gmtime(d["captured_at"] / 1000).tm_year not in YEARS:
         continue
     f = d["camera_parameters"][0]
@@ -83,6 +93,15 @@ for line in open(images):
         continue
     photos.append(dict(id=d["id"], cam=cam, raw=(rx, ry), true=(tx, ty),
                        h_raw=(d["compass_angle"] + OFFSET) % 360, h_true=(d["computed_compass_angle"] + OFFSET) % 360))
+if CAP and CREATOR:
+    from collections import defaultdict
+    by = defaultdict(list)
+    for p in photos:
+        by[CREATOR.get(p["id"])].append(p)
+    crng = np.random.default_rng(1)
+    photos = [q for v in by.values() for q in (v if len(v) <= CAP else
+              [v[i] for i in sorted(crng.choice(len(v), CAP, replace=False))])]
+    print("contributors", len(by), "after cap", len(photos), flush=True)
 print(len(photos), "photos; grid convergence %.2f deg" % OFFSET, flush=True)
 P_true = np.array([p["true"] for p in photos]); P_raw = np.array([p["raw"] for p in photos])
 noise1 = rng.normal(0, 1.5, len(photos)); noise2 = rng.normal(0, 0.75, len(photos))

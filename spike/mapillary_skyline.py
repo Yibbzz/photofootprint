@@ -22,6 +22,11 @@ from osgeo import gdal, osr
 gdal.UseExceptions(); osr.UseExceptions()
 images, dsm_path, dem_path, out_dir = sys.argv[1:5]
 N = int(sys.argv[5]); SEED = int(sys.argv[6]) if len(sys.argv) > 6 else 1
+# Search half-width in columns. Default 12 (about +-9-13 deg, wrapping columns: the run of 2026-12-08).
+# SHIFT_COLS set: that half-width without wrapping, results to skyline_shift<N>.json (review of 2026-12-09).
+WIDE = bool(os.environ.get("SHIFT_COLS"))
+SHIFT = int(os.environ.get("SHIFT_COLS", "12"))
+INLIER_DEG = float(os.environ.get("INLIER_DEG", "0.5"))   # wide search: columns within this agree
 TOKEN = os.environ["MAPILLARY_TOKEN"]
 os.makedirs(out_dir, exist_ok=True)
 EYE = 1.8            # camera height above ground, metres (phones and car mounts, 1.5-2.2)
@@ -167,15 +172,28 @@ for d in cands:
     rec = {"id": d["id"], "rotation_vs_compass_deg": round(check, 2), "columns": int(ok.sum())}
     if ok.sum() >= 15:
         best = None
-        for s in range(-12, 13):                           # horizontal shift in columns
-            a = np.roll(pv, s); m = ok & ~np.isnan(a)
+        for s in range(-SHIFT, SHIFT + 1):                 # horizontal shift in columns
+            if WIDE:                                       # shift without wrapping columns round the frame
+                a = np.full_like(pv, np.nan)
+                if s >= 0:
+                    a[s:] = pv[:len(pv) - s]
+                else:
+                    a[:s] = pv[-s:]
+            else:
+                a = np.roll(pv, s)
+            m = ok & ~np.isnan(a)
             if m.sum() < 15:
                 continue
             dv = np.median(ov[m] - a[m]); res = np.median(np.abs(ov[m] - a[m] - dv))
-            if best is None or res < best[2]:
-                best = (s, dv, res, int(m.sum()))
+            if WIDE:   # score by agreeing columns, so a shift cannot win by shrinking the overlap
+                tol = math.tan(math.radians(INLIER_DEG)) * f
+                score = -int((np.abs(ov[m] - a[m] - dv) < tol).sum())
+            else:
+                score = res
+            if best is None or score < best[4]:
+                best = (s, dv, res, int(m.sum()), score)
         if best:
-            s, dv, res, m = best
+            s, dv, res, m, _ = best
             deg_px = math.degrees(math.atan(1 / f))
             rec.update(heading_misfit_deg=round(s * (w / COLS) * deg_px, 2),
                        pitch_misfit_deg=round(dv * deg_px, 2), residual_deg=round(res * deg_px, 2),
@@ -184,7 +202,7 @@ for d in cands:
     rows.append(rec)
     print(json.dumps(rec), flush=True)
 
-json.dump(rows, open(os.path.join(out_dir, "skyline.json"), "w"), indent=1)
+json.dump(rows, open(os.path.join(out_dir, f"skyline_shift{SHIFT}.json" if WIDE else "skyline.json"), "w"), indent=1)
 good = [r for r in rows if "residual_deg" in r and r["residual_deg"] < 1.0]
 print("photos", len(rows), "with a skyline", sum("residual_deg" in r for r in rows), "good match", len(good))
 if good:
