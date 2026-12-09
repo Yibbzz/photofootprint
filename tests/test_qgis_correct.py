@@ -67,3 +67,62 @@ def test_map_click_without_photo_click_is_refused(scene):
         dock.cleanup()
         dock.deleteLater()
         canvas.deleteLater()
+
+
+@pytest.fixture
+def sequence(qgis_app, tmp_path):
+    """Four photos: a (corrected later), b 20 s after a, c 5 min after, d from another phone."""
+    import processing
+    from qgis.core import QgsProject, QgsRasterLayer, QgsVectorLayer
+    from builders import make_real_jpeg, standard_tiff
+    from test_qgis_footprints import write_dem
+    lat, lon = 51.5007, -0.1246
+    d = tmp_path / "seq"
+    d.mkdir()
+    for name, t, heading, model, err in (
+            ("a", "10:30:00", 0.0, "iPhone 15", 4.0), ("b", "10:30:20", 10.0, "iPhone 15", None),
+            ("c", "10:35:00", 20.0, "iPhone 15", None), ("d", "10:30:10", 30.0, "Pixel 8", None)):
+        make_real_jpeg(str(d / f"{name}.jpg"), 400, 300, standard_tiff(
+            lat=lat, lon=lon, heading=heading, model=model, gps_error=err, time=f"2026:11:14 {t}"))
+    gpkg = str(tmp_path / "seq.gpkg")
+    processing.run("photofootprint:importphotos", {"FOLDER": str(d), "CRS": "EPSG:27700", "OUTPUT": gpkg})
+    layer = QgsVectorLayer(gpkg, "seq", "ogr")
+    feats = {f["path"].split("/")[-1][0]: f for f in layer.getFeatures()}
+    x, y = feats["a"]["x"], feats["a"]["y"]
+    dem = QgsRasterLayer(write_dem(str(tmp_path / "dsm2.tif"), x, y), "dsm2")
+    QgsProject.instance().addMapLayers([layer, dem])
+    yield layer, dem, feats, (x, y)
+    QgsProject.instance().removeAllMapLayers()
+
+
+def test_import_records_position_uncertainty(sequence):
+    _, _, feats, _ = sequence
+    assert feats["a"]["position_sd"] == pytest.approx(4.0) and feats["a"]["position_source"] == "exif_error"
+    assert feats["b"]["position_sd"] == pytest.approx(8.0) and feats["b"]["position_source"] == "default"
+    assert feats["a"]["heading_exif"] == pytest.approx(0.0)
+
+
+def test_apply_correction_to_nearby_photos_from_the_same_phone(sequence):
+    from qgis.core import edit
+    layer, dem, feats, (x, y) = sequence
+    a = feats["a"].id()
+    with edit(layer):                                   # as if a's heading was corrected to 12
+        for name, value in (("heading", 12.0), ("heading_source", "corrected_1"), ("heading_sd", 1.5)):
+            layer.changeAttributeValue(a, layer.fields().indexOf(name), value)
+    dock, canvas = _panel(layer, dem, x, y)
+    try:
+        layer.selectByIds([a])
+        assert dock.apply_button.isEnabled()
+        changed = dock.apply_to_neighbours()
+        assert changed == [feats["b"].id()]
+        b = layer.getFeature(feats["b"].id())
+        assert b["heading"] == pytest.approx(22.0) and b["heading_source"] == "inferred"
+        assert b["heading_sd"] == pytest.approx(8.0)       # 4 + 0.2 x 20 s
+        assert layer.getFeature(feats["c"].id())["heading_source"] == "exif"     # 5 min later
+        assert layer.getFeature(feats["d"].id())["heading_source"] == "exif"     # other phone
+        layer.selectByIds([feats["b"].id()])
+        assert not dock.apply_button.isEnabled()        # inferred photos don't spread further
+    finally:
+        dock.cleanup()
+        dock.deleteLater()
+        canvas.deleteLater()

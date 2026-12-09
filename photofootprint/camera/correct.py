@@ -20,7 +20,8 @@ import numpy as np
 from .model import Pose, pixel_to_ray
 
 # Heading uncertainty (1 sd, degrees) by source, used by probable footprints (PLAN-M4-M6.md, M5).
-HEADING_SD = {"exif": 10.0, "manual": 5.0, "inferred": 6.0, "corrected_1": 1.5, "corrected_2": 0.75}
+# Inferred headings depend on the time gap: see uncertainty.inferred_sd.
+HEADING_SD = {"exif": 10.0, "manual": 5.0, "corrected_1": 1.5, "corrected_2": 0.75}
 MIN_SEPARATION_PX = 50.0   # two control points closer than this in the image don't fix roll
 
 
