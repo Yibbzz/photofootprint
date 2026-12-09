@@ -1,0 +1,33 @@
+name: release
+
+# Push a tag like v0.4.0 (matching version= in metadata.txt) to build the plugin zip and attach it to a
+# GitHub release. If the repository has the secrets OSGEO_USERNAME and OSGEO_PASSWORD, the zip is also
+# uploaded to plugins.qgis.org (new versions there are reviewed by the QGIS team before they appear).
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the plugin zip
+        run: python3 scripts/package.py --release --out dist
+      - name: Attach it to a GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --title "PhotoFootprint $GITHUB_REF_NAME" --notes "Install in QGIS: Plugins > Manage and Install Plugins > Install from ZIP."
+          gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber
+      - name: Upload to plugins.qgis.org
+        env:
+          OSGEO_USERNAME: ${{ secrets.OSGEO_USERNAME }}
+          OSGEO_PASSWORD: ${{ secrets.OSGEO_PASSWORD }}
+        if: env.OSGEO_USERNAME != ''
+        run: python3 scripts/upload_plugin.py dist/*.zip
