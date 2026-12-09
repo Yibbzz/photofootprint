@@ -21,6 +21,9 @@ class PhotoFootprintPlugin:
     def initGui(self):
         self.initProcessing()
         self._add_action("Import photos…", lambda: self._run("photofootprint:importphotos"))
+        self._add_action("Import Mapillary photos…", lambda: self._run("photofootprint:importmapillary"))
+        self._add_action("Take directions from a 3D reconstruction…",
+                         lambda: self._run("photofootprint:applysfmposes"))
         self._add_action("Generate footprints…", lambda: self._run("photofootprint:generatefootprints"))
         self._add_action("Find photos at points…", lambda: self._run("photofootprint:findphotos"))
         self.panel_action = self._add_action("Photo panel", self.toggle_panel, checkable=True)

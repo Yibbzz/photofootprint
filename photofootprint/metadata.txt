@@ -4,13 +4,20 @@ qgisMinimumVersion=3.34
 qgisMaximumVersion=4.99
 supportsQt6=True
 description=Find which site photos show a place: terrain-aware photo footprints with a linked viewer.
-about=Imports geotagged photos (normal and 360), works out each photo's field of view from EXIF, and (in later versions) draws terrain-aware footprints clipped by buildings and terrain, links the photo viewer to the map both ways, and answers "which photos show this spot?".
-version=0.3.0
+about=Imports geotagged photos (normal and 360) from a folder or from Mapillary, and works out what each one shows: terrain- and building-aware footprints, "probable" footprints that allow for compass error, and a photo panel linked to the map both ways. Answers "which photos show this spot?". Phone compass directions can be corrected by clicking matching points, by checking the skyline against a surface model, or by taking them from a 3D reconstruction (OpenSfM, COLMAP). Needs an elevation model (a 1 m DSM with buildings works best). No extra Python packages.
+version=0.4.0
 author=Nathan
 email=TODO
+homepage=https://github.com/Yibbzz/photofootprint/blob/main/docs/USER-GUIDE.md
 repository=https://github.com/Yibbzz/photofootprint
 tracker=https://github.com/Yibbzz/photofootprint/issues
+icon=icon.png
 experimental=True
-tags=photos,exif,viewshed,footprint,360,camera,field of view,survey
+deprecated=False
+hasProcessingProvider=yes
+tags=photos,exif,viewshed,footprint,360,camera,field of view,survey,mapillary,structure from motion
 category=Raster
 license=GPL-3.0-or-later
+changelog=
+    0.4.0 Import Mapillary photos; take directions from OpenSfM or COLMAP reconstructions; skyline check in the photo panel; carry corrections to nearby photos; user guide; packaging for the plugin repository.
+    0.3.0 and earlier: see the repository history.

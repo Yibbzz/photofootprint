@@ -5,6 +5,8 @@ from .footprint.algorithm import GenerateFootprintsAlgorithm
 from .footprint.overlap import FootprintOverlapAlgorithm
 from .footprint.probable_algorithm import ProbableFootprintsAlgorithm
 from .importer.algorithm import ImportPhotosAlgorithm
+from .importer.mapillary_algorithm import ImportMapillaryAlgorithm
+from .importer.sfm_algorithm import ApplySfmPosesAlgorithm
 from .lookup.algorithm import FindPhotosAlgorithm
 
 
@@ -25,3 +27,5 @@ class PhotoFootprintProvider(QgsProcessingProvider):
         self.addAlgorithm(FindPhotosAlgorithm())
         self.addAlgorithm(FootprintOverlapAlgorithm())
         self.addAlgorithm(SkylineCheckAlgorithm())
+        self.addAlgorithm(ImportMapillaryAlgorithm())
+        self.addAlgorithm(ApplySfmPosesAlgorithm())

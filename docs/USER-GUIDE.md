@@ -7,7 +7,7 @@ It reads where each photo was taken and which way the camera pointed, works out 
 This guide covers:
 
 1. [Before you start](#1-before-you-start)
-2. [Import photos](#2-import-photos)
+2. [Import photos](#2-import-photos) (from a folder, or from Mapillary)
 3. [The photo panel](#3-the-photo-panel)
 4. [Find photos that show a spot](#4-find-photos-that-show-a-spot)
 5. [Footprint layers](#5-footprint-layers)
@@ -36,7 +36,7 @@ This guide covers:
 
 In England, the Environment Agency's free 1 m lidar DSM and DTM are ideal. Many countries publish similar lidar. If you have both a DSM and a DTM, give the DSM as the elevation model and the DTM as the ground model. The DTM is used to place the camera at the right height above the ground.
 
-**Install:** Plugins → Manage and Install Plugins → Install from ZIP. The tools then appear in the **Plugins → PhotoFootprint** menu and in the Processing Toolbox under *PhotoFootprint*. In the Toolbox they work in batch mode and in the model builder.
+**Install:** Plugins → Manage and Install Plugins → Install from ZIP, choosing the `photofootprint-<version>.zip` from the project's [releases page](https://github.com/Yibbzz/photofootprint/releases). Once the plugin is in the QGIS plugin repository, search for *PhotoFootprint* under All instead (tick *Show also experimental plugins* in Settings). The tools then appear in the **Plugins → PhotoFootprint** menu and in the Processing Toolbox under *PhotoFootprint*. In the Toolbox they work in batch mode and in the model builder.
 
 ---
 
@@ -61,6 +61,38 @@ The result is a point layer with one point per photo. Photos without a GPS posit
 - `no focal length: assumed 26 mm`: the field of view is a guess. Check `fov_source`: anything but `default` came from the photo itself.
 - `heading is magnetic, not true north`: a few cameras record magnetic bearings. They are used as if they were true. The error equals the local magnetic declination: about 1° in Britain in the 2020s, more elsewhere. Add the declination to `heading` if it matters.
 - Headings are true bearings (from true north). The plugin converts them to your map's grid north itself.
+
+### From Mapillary
+
+**Plugins → PhotoFootprint → Import Mapillary photos…** downloads the street photos people have shared on [Mapillary](https://www.mapillary.com) for an area, and makes the same kind of photo layer.
+
+Mapillary rebuilds its photos in 3D, so most come with a **corrected position and direction**, far better than a phone compass (`heading_source` = `sfm`). Photos it could not rebuild keep the uploader's compass (`exif`).
+
+| Setting | What it does |
+|---|---|
+| Area | Draw or pick it. Up to about 10 km a side, but start small: a few streets can hold thousands of photos. |
+| Mapillary token | See below. |
+| Folder to save the photos in | Photos are saved here, 2048 pixels wide. Photos already there are not downloaded again. |
+| Most photos to download | Stops after this many. |
+| Camera height above ground | 2 m suits most Mapillary photos (hand-held or on a car roof). |
+
+**The token.** Mapillary asks for a free access token: sign in at mapillary.com, open *Dashboard → Developers*, register an application, and copy its *client token* (it starts `MLY|`). Store it in QGIS's encrypted password store: **Settings → Options → Authentication → ➕**, method *Basic*, any user name, the token in the *password* box. Then choose that entry in the tool. The token is never written to the layer or the log.
+
+**Licence.** Mapillary photos are licensed **CC BY-SA 4.0**. You can use them freely, but if you publish them or something made from them (a report figure, say), credit "Mapillary and its contributors" and share alike. Each photo's `notes` field says so.
+
+### Directions from a 3D reconstruction (OpenSfM, COLMAP)
+
+If you took many overlapping photos, for example walking along a street, **structure-from-motion** software can work out exactly where each was taken and which way it pointed, from what the photos have in common. [OpenSfM](https://opensfm.org) (used by Mapillary and OpenDroneMap) and [COLMAP](https://colmap.github.io) are free. Their directions are typically within a few degrees, against a typical 9–23° for a phone compass (section 6).
+
+1. Import your photos as usual (section 2).
+2. Run OpenSfM or COLMAP on the same photo folder. From COLMAP, use *File → Export model as text*.
+3. Run **Plugins → PhotoFootprint → Take directions from a 3D reconstruction…**, with the photo layer and the model file: OpenSfM's `reconstruction.json`, or COLMAP's `images.txt` (with `cameras.txt` beside it).
+
+Photos are matched to the layer **by file name**. Matched photos get the reconstructed heading, pitch, roll and field of view (`heading_source` = `sfm`). With *Also move photos* ticked, the positions come from the model too.
+
+**How the model is placed on the map.** An OpenSfM model with a `reference_lla` is already placed, because OpenSfM used the GPS itself. Any other model (all COLMAP models) floats in its own space, so the plugin places it from your photos' GPS. It takes "up" to be the average of the cameras' up directions, since photos are held roughly level on average. Then it scales, turns and shifts the model to fit the GPS positions. This needs at least 3 matched photos a few metres apart; a longer walk with more photos gives a better direction. GPS fixes that disagree with the rest are left out, and the log lists them. The log also gives the fit's uncertainty, which goes into `heading_sd` when it is larger than the usual 3°.
+
+The output is a copy of the photo layer, with a `sfm_note` field saying what happened to each photo.
 
 ---
 
@@ -145,6 +177,7 @@ How sure the plugin is about each photo:
 | `inferred` | Corrected from a nearby corrected photo | 4° plus 0.2° per second apart |
 | `manual` | Set by hand with the slider | 5° |
 | `skyline` | Corrected by a trusted skyline match | 2° |
+| `sfm` | From a 3D reconstruction: Mapillary, OpenSfM or COLMAP | 3° (assumed), 2 % chance of a large error |
 | `corrected_1` | Corrected with 1 matched point | 1.5° |
 | `corrected_2` | Corrected with 2 or more matched points | 0.75° |
 
@@ -228,7 +261,7 @@ Only photos from the **same phone model**, taken **within 1 minute**, that **sti
 | `heading_exif` | The compass value as recorded. Never changed by corrections. |
 | `hfov`, `vfov`, `focal_*`, `sensor_w_mm`, `fov_source` | Field of view and where it came from. Editing `hfov` is enough to change the field of view. |
 | `width`, `height` | Image size as displayed. |
-| `gps_error_m`, `gps_dop`, `position_sd`, `position_source` | GPS accuracy, if the phone recorded it, and the position uncertainty used. |
+| `gps_error_m`, `gps_dop`, `position_sd`, `position_source` | GPS accuracy, if the phone recorded it, and the position uncertainty used. `position_source` = `sfm` when the position came from a 3D reconstruction. |
 | `make`, `model` | The camera. Used to group photos from one phone. |
 | `status`, `notes` | Import problems and assumptions. |
 
@@ -245,6 +278,9 @@ Only photos from the **same phone model**, taken **within 1 minute**, that **sti
 | Footprint too wide or narrow | The field of view is a default (`fov_source` = `default`). Set `hfov` from the phone's specifications. |
 | Photo won't display (HEIC) | This QGIS can't read HEIC images. Footprints and lookups still work; convert to JPEG to view. |
 | Skyline check: "No skyline match" | Not enough sky, trees close by, or no buildings in the elevation model. Use Correct heading instead. |
+| Mapillary: "refused the token" | The token is wrong or was revoked. Copy the *client token* again from mapillary.com → Dashboard → Developers. |
+| Reconstruction: "only N photos match" | Photos are matched by file name. Make sure the model was built from the same files, not renamed copies. |
+| Reconstruction: "too close together" | The matched photos are within a few metres of each other, so GPS can't fix the model's scale and direction. Include photos from further along the walk. |
 | Footprints start on a roof | Without a DTM, the camera is placed on the lowest ground within 2 m of the GPS point. Add a DTM as the ground model. |
 
-**Privacy:** everything runs on your computer. Photos and their locations are never sent anywhere.
+**Privacy:** everything runs on your computer. Your photos and their locations are never sent anywhere. The only tool that goes online is *Import Mapillary photos*, which sends Mapillary the area you chose and your token, and downloads its photos.
