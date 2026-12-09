@@ -32,3 +32,21 @@ def qgis_app():
     QApplication.processEvents()
     gc.collect()
     app.exitQgis()
+    _STATE["qgis_started"] = True
+
+
+_STATE = {"qgis_started": False, "status": 0}
+
+
+def pytest_sessionfinish(session, exitstatus):
+    _STATE["status"] = int(exitstatus)
+
+
+def pytest_unconfigure(config):
+    # QGIS 3.34 can still segfault in Python's own shutdown (Qt objects freed in the wrong order) after
+    # every test has passed and QGIS has exited. Once the run is over, leave without that teardown,
+    # keeping pytest's real exit status.
+    if _STATE["qgis_started"]:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(_STATE["status"])
