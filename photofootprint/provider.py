@@ -1,5 +1,6 @@
 from qgis.core import QgsProcessingProvider
 
+from .camera.skyline_algorithm import SkylineCheckAlgorithm
 from .footprint.algorithm import GenerateFootprintsAlgorithm
 from .footprint.overlap import FootprintOverlapAlgorithm
 from .footprint.probable_algorithm import ProbableFootprintsAlgorithm
@@ -23,3 +24,4 @@ class PhotoFootprintProvider(QgsProcessingProvider):
         self.addAlgorithm(ProbableFootprintsAlgorithm())
         self.addAlgorithm(FindPhotosAlgorithm())
         self.addAlgorithm(FootprintOverlapAlgorithm())
+        self.addAlgorithm(SkylineCheckAlgorithm())
