@@ -29,6 +29,7 @@ class ImageView(QGraphicsView):
         self._scale = 1.0          # camera-model pixels per loaded image pixel
         self._press = None
         self._fitted = True
+        self._lines = {}
 
     # ------------------------------------------------------------ image
 
@@ -55,6 +56,7 @@ class ImageView(QGraphicsView):
         self.scene().clear()
         self._pixmap_item = None
         self._marker = None
+        self._lines = {}
 
     def has_image(self):
         return self._pixmap_item is not None
@@ -126,3 +128,45 @@ class ImageView(QGraphicsView):
     def hide_marker(self):
         if self._marker is not None:
             self._marker.setVisible(False)
+
+    # ------------------------------------------------------------ overlay lines
+
+    def show_line(self, name, us, vs, color, dashed=False):
+        """Polyline through camera-model pixels (us, vs); NaN rows break the line. Replaces `name`."""
+        self.hide_line(name)
+        if self._pixmap_item is None:
+            return None
+        path = QPainterPath()
+        pen_down = False
+        for u, v in zip(us, vs):
+            if v != v:                       # NaN: a gap
+                pen_down = False
+                continue
+            p = QPointF(u / self._scale, v / self._scale)
+            if pen_down:
+                path.lineTo(p)
+            else:
+                path.moveTo(p)
+                pen_down = True
+        item = QGraphicsPathItem(path)
+        pen = QPen(color)
+        pen.setWidth(2)
+        pen.setCosmetic(True)
+        if dashed:
+            pen.setStyle(compat.DASH_LINE)
+        item.setPen(pen)
+        item.setZValue(5)
+        self.scene().addItem(item)
+        self._lines[name] = item
+        return item
+
+    def hide_line(self, name=None):
+        """Remove one overlay line, or all of them."""
+        names = list(self._lines) if name is None else [name]
+        for n in names:
+            item = self._lines.pop(n, None)
+            if item is not None and item.scene() is not None:
+                self.scene().removeItem(item)
+
+    def lines(self):
+        return dict(self._lines)

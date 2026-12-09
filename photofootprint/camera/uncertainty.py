@@ -89,3 +89,24 @@ def inferred_heading(p: PhotoInfo, offset: float, source_time=None) -> Tuple[flo
     gap = (abs((p.time - source_time).total_seconds()) if p.time is not None and source_time is not None
            else INFERRED_WINDOW_MIN * 60.0)
     return (p.heading_exif + offset) % 360.0, "inferred", round(inferred_sd(gap), 2)
+
+
+def propagate(sources: Iterable[Tuple[PhotoInfo, float]], photos: Iterable[PhotoInfo],
+              window_min: float = INFERRED_WINDOW_MIN):
+    """Carry compass offsets from corrected photos to their uncorrected neighbours.
+
+    sources: (photo, offset) for each corrected photo. Each neighbour (see `neighbours`) takes the
+    offset of the source nearest to it in time. Returns {key: (heading, "inferred", heading_sd)}.
+    """
+    photos = list(photos)
+    sources = list(sources)
+    taken = {s.key for s, _ in sources}
+    best = {}
+    for src, offset in sources:
+        for p in neighbours(src, photos, window_min):
+            if p.key in taken:
+                continue
+            gap = abs((p.time - src.time).total_seconds())
+            if p.key not in best or gap < best[p.key][0]:
+                best[p.key] = (gap, inferred_heading(p, offset, src.time))
+    return {k: v for k, (_, v) in best.items()}
