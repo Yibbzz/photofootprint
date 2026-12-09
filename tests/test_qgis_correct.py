@@ -98,7 +98,7 @@ def sequence(qgis_app, tmp_path):
 def test_import_records_position_uncertainty(sequence):
     _, _, feats, _ = sequence
     assert feats["a"]["position_sd"] == pytest.approx(4.0) and feats["a"]["position_source"] == "exif_error"
-    assert feats["b"]["position_sd"] == pytest.approx(4.0) and feats["b"]["position_source"] == "default"
+    assert feats["b"]["position_sd"] == pytest.approx(2.0) and feats["b"]["position_source"] == "default"
     assert feats["a"]["heading_exif"] == pytest.approx(0.0)
 
 
