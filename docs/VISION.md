@@ -73,6 +73,25 @@ The QGIS plugin stays the free, open base. A web app adds features for teams, po
 the heavy pose engine (recognition, sign reading, image matching) run on a server, and reports. Site photos are
 often confidential, so hosting, privacy and "never upload by default" (BRIEF.md) must carry over.
 
+### 4.5 Ground truth and the test harness
+Every clue in 4.1 is accepted only if it measurably reduces pose error against known true poses. Three sources,
+used together:
+
+1. **Own field sets (gold standard).** Photos taken while a survey-grade GNSS receiver (RTK, about 2 cm, or a
+   good handheld, about 1 m) logs the camera position; true heading from a sighted landmark or a second surveyed
+   point. Scenarios varied on purpose: open ground, near buildings, under trees, near cars and metal; flat and
+   hilly ground; level and tilted phone; several phones. Target a few hundred photos over several sessions. These
+   photos are private and stay out of repositories.
+2. **Synthetic photos with exact poses.** Rendered from open LiDAR surface models and 3D buildings (for example
+   England's 1 m DSM) at known poses, then given realistic GPS, compass and tilt error. Unlimited and free; tests the
+   geometric clues (skyline, terrain, building edges) but not landmark or sign reading.
+3. **Public sets with known poses.** Visual-localisation benchmarks with surveyed poses, and Mapillary reconstructed
+   poses as a rougher reference; used to compare against published methods.
+
+Order: build the harness on 2 and 3 first, then design field sessions around the scenarios the harness shows are
+hardest. Metrics: median and 90th-percentile position error (m) and heading error (deg), and the share of
+reverse lookups whose top photo truly shows the clicked spot.
+
 ## 5. Open questions
 - Who pays, and how much: surveyors, highways and utilities teams, landscape visual impact consultants, heritage
   and environmental consultants (BRIEF.md target users)?
