@@ -23,3 +23,16 @@ Plain shading, no texture or colour detail, no people, cars, clouds or lens dist
 world and the model, so the skyline check sees a perfect match when the pose is right. Results are therefore an
 upper bound for the geometric clues and say nothing about recognition or sign reading. Real photos with
 surveyed poses (field sets) are the next stage.
+
+## First results (2026-12-14, Reading, 150 photos each, heading error sd 10 deg)
+| Method | GPS sd 5 m: heading med / p90 | GPS exact: heading med / p90 |
+| --- | --- | --- |
+| none (EXIF) | 6.8 / 18.2 | 7.7 / 15.3 |
+| skyline, when trusted | 1.1 / 4.8 (19 %% of photos) | 0.09 / 0.23 (31 %%) |
+| 1 point | 4.9 / 17.2 | 0.47 / 1.7 |
+| 3 points | 1.6 / 12.5 (position 6.3 -> 2.6 m) | 0.37 / 1.2 |
+
+Reading: once heading is corrected, GPS error is the limit. A 5 m position error seen from points 25 m away is
+about 11 deg, which the 2-3 point position solve only partly removes; it also lowers how often the skyline check
+trusts itself (31 -> 19 %%). Next: prefer distant, well-spread points (or warn), and test more points and position
+priors; repeat on hilly terrain (Wellington).
