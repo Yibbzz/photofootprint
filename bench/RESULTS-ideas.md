@@ -66,3 +66,21 @@ vote). Not a usable gate. Another independent cue is still needed: the mesh, pho
 elevation model's depth.
 (Bug found on the way: undistorted photos have black top corners, which hide the sky from the skyline detector.
 The plugin's skyline check reads the photo as shot, so it is not affected.)
+
+## 3. Structure in real compass errors (idea 10; Mapillary Wellington, 33,482 phone photos)
+
+Compass minus Mapillary's computed heading. Median error 16.8 deg; 25.7 % are more than 45 deg off.
+- **Clusters at 90 and 180 deg:** of the errors over 45 deg, 36 % lie within 10 deg of +-90 or 180 (22 % if they
+  were spread evenly). The biggest cluster is at -90 deg (1,540 photos within 10 deg, about twice the
+  neighbouring bins), probably phones held sideways with the orientation not applied.
+- **Large differences between phone makes:** median error by make (300 photos or more) runs from 5.0 to 50.1
+  deg; the share over 45 deg runs from 5 % to 55 %.
+
+Use: the all-round search should try the compass, then -90, +90 and 180 deg, before even 60 deg steps. Heading
+uncertainty should come per phone model and be updated from the user's own corrected photos, not one 14 deg
+value for all.
+
+## 4. Magnetic headings (found during idea 10)
+
+Samsung phones write GPSImgDirectionRef = M (magnetic). The importer used them as true north, a fixed error of
+the local declination (about 23 deg in Wellington). Fixed in 4c3595f (WMM2025).
