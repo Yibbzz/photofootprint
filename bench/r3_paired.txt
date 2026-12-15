@@ -1,0 +1,40 @@
+
+== r3_reading_gps5_h10.jsonl: 156 photos with all methods applied
+exif            recall 0.665  rec<0.5  22%  heading p90  16.32  pos med  6.71
+pts3_random     recall 0.897  rec<0.5   4%  heading p90   6.07  pos med  2.10
+pts3_far        recall 0.776  rec<0.5  13%  heading p90   3.01  pos med  4.45
+pts3_mix        recall 0.886  rec<0.5   4%  heading p90   2.02  pos med  2.10
+pts3_far_2step  recall 0.762  rec<0.5  15%  heading p90   3.21  pos med  4.45
+pts3_mix_2step  recall 0.862  rec<0.5   6%  heading p90   2.58  pos med  2.14
+pts5_random     recall 0.923  rec<0.5   0%  heading p90   3.44  pos med  1.37
+pts5_mix        recall 0.924  rec<0.5   1%  heading p90   0.98  pos med  1.30
+
+== r3_reading_gps5_h30.jsonl: 138 photos with all methods applied
+exif            recall 0.510  rec<0.5  49%  heading p90  50.32  pos med  6.23
+pts3_random     recall 0.867  rec<0.5   7%  heading p90   5.02  pos med  2.04
+pts3_far        recall 0.746  rec<0.5  15%  heading p90   3.33  pos med  4.28
+pts3_mix        recall 0.863  rec<0.5   4%  heading p90   1.91  pos med  2.24
+pts3_far_2step  recall 0.721  rec<0.5  18%  heading p90   3.61  pos med  4.28
+pts3_mix_2step  recall 0.851  rec<0.5   6%  heading p90   1.95  pos med  2.24
+pts5_random     recall 0.922  rec<0.5   1%  heading p90   3.05  pos med  1.31
+pts5_mix        recall 0.924  rec<0.5   0%  heading p90   0.91  pos med  1.28
+
+== r3_wlg_gps5_h10.jsonl: 152 photos with all methods applied
+exif            recall 0.657  rec<0.5  21%  heading p90  14.75  pos med  5.61
+pts3_random     recall 0.879  rec<0.5   5%  heading p90   5.90  pos med  2.10
+pts3_far        recall 0.783  rec<0.5   9%  heading p90   2.51  pos med  3.75
+pts3_mix        recall 0.893  rec<0.5   5%  heading p90   1.46  pos med  1.85
+pts3_far_2step  recall 0.780  rec<0.5  10%  heading p90   2.61  pos med  3.75
+pts3_mix_2step  recall 0.882  rec<0.5   6%  heading p90   1.49  pos med  1.85
+pts5_random     recall 0.932  rec<0.5   2%  heading p90   1.90  pos med  1.22
+pts5_mix        recall 0.924  rec<0.5   2%  heading p90   1.00  pos med  1.46
+
+== r3_wlg_gps5_h30.jsonl: 166 photos with all methods applied
+exif            recall 0.522  rec<0.5  42%  heading p90  47.43  pos med  5.58
+pts3_random     recall 0.889  rec<0.5   3%  heading p90   4.97  pos med  2.14
+pts3_far        recall 0.802  rec<0.5  10%  heading p90   2.66  pos med  3.48
+pts3_mix        recall 0.894  rec<0.5   3%  heading p90   1.37  pos med  1.79
+pts3_far_2step  recall 0.796  rec<0.5  10%  heading p90   2.47  pos med  3.48
+pts3_mix_2step  recall 0.883  rec<0.5   4%  heading p90   1.48  pos med  1.79
+pts5_random     recall 0.923  rec<0.5   1%  heading p90   1.86  pos med  1.31
+pts5_mix        recall 0.936  rec<0.5   1%  heading p90   0.84  pos med  1.18
