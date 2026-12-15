@@ -72,3 +72,47 @@ def test_failed_result_leaves_the_photo_unchanged(scene, tmp_path):
         dock.cleanup()
         dock.deleteLater()
         canvas.deleteLater()
+
+
+BATCH = """
+import json, sys
+req = json.load(sys.stdin)
+out = []
+for i, p in enumerate(req["photos"]):
+    print(f"photo {i + 1}/{len(req['photos'])}: {p['id']}", file=sys.stderr, flush=True)
+    if p["heading"] is None:
+        out.append(dict(id=p["id"], verdict="failed", reason="too few matches with the reference"))
+        continue
+    v = "confident" if i == 0 else "unsure"
+    out.append(dict(id=p["id"], verdict=v, reason="test", heading=p["heading"] + 4.0, pitch=1.0, roll=0.3,
+                    x=p["x"] + 2.0, y=p["y"], moved_m=2.0, rms_deg=0.3, max_deg=0.8, heading_change=4.0,
+                    position_sd=1.0, solved=["heading", "pitch", "roll", "x", "y"], n_matches=100,
+                    n_inliers=80 if v == "confident" else 30, inlier_share=0.8 if v == "confident" else 0.3))
+print(json.dumps(dict(device="cpu", results=out)))
+"""
+
+
+def test_batch_tool_applies_confident_keeps_unsure_and_failed(scene, tmp_path):
+    import processing
+    from qgis.core import QgsVectorLayer
+    layer, dem, feats, (x, y) = scene
+    f = tmp_path / "batch_helper.py"
+    f.write_text(BATCH)
+    cmd = f'"{sys.executable}" "{f}"' if sys.platform == "win32" else f"{sys.executable} {f}"
+    (tmp_path / "mesh").mkdir()
+    out = str(tmp_path / "auto.gpkg")
+    res = processing.run("photofootprint:autocorrectmesh", {
+        "PHOTOS": layer, "DEM": dem, "MESH": str(tmp_path / "mesh"), "OFFSET": "0 0 0", "COMMAND": cmd,
+        "APPLY": True, "UNSURE": False, "OUTPUT": out})
+    assert res["CONFIDENT"] == 1 and res["UNSURE"] == 1 and res["FAILED"] == 1 and res["APPLIED"] == 1
+    rows = {r["path"].replace("\\", "/").split("/")[-1]: r for r in QgsVectorLayer(out, "o", "ogr").getFeatures()}
+    first = [r for r in rows.values() if r["auto_verdict"] == "confident"][0]
+    name = [k for k, r in rows.items() if r["auto_verdict"] == "confident"][0]
+    before = feats[name]
+    assert first["heading_source"] == "auto_mesh" and first["heading_sd"] == pytest.approx(0.6)
+    assert abs((first["heading"] - before["heading"] - 4.0 + 180) % 360 - 180) < 0.01
+    assert first["heading_exif"] == pytest.approx(before["heading"])
+    assert first.geometry().asPoint().x() == pytest.approx(before.geometry().asPoint().x() + 2.0, abs=0.01)
+    unsure = [r for r in rows.values() if r["auto_verdict"] == "unsure"][0]
+    assert unsure["heading_source"] != "auto_mesh"                       # not applied without the tick
+    assert rows["c.jpg"]["auto_verdict"] == "failed" and rows["c.jpg"]["heading_source"] != "auto_mesh"
