@@ -13,17 +13,18 @@
 
 import math
 
-from qgis.core import (QgsCoordinateTransform, QgsGeometry, QgsPointXY, QgsProject,
-                       QgsVectorLayer, edit)
+from qgis.core import (QgsApplication, QgsCoordinateTransform, QgsGeometry, QgsPointXY, QgsProject,
+                       QgsSettings, QgsTask, QgsVectorLayer, edit)
 from qgis.gui import (QgsDockWidget, QgsMapLayerComboBox, QgsMapToolEmitPoint, QgsRubberBand,
                       QgsVertexMarker)
 from qgis.PyQt.QtCore import QTimer
 from qgis.PyQt.QtGui import QColor
-from qgis.PyQt.QtWidgets import (QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel,
+from qgis.PyQt.QtWidgets import (QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
                                  QListWidget, QListWidgetItem, QPushButton, QSlider,
                                  QSplitter, QVBoxLayout, QWidget)
 
 from .. import compat
+from ..auto import client as auto_client
 from ..camera.attrs import CameraSetup, camera_from_attributes
 from ..camera.correct import HEADING_SD, MOVE_WARN_SD, RECOMMENDED_POINTS, check_points, solve
 from ..camera.model import PinholeCamera, Pose
@@ -43,6 +44,10 @@ from ..terrain.dem import Dem
 from .image_view import ImageView
 
 DEBOUNCE_MS = 60
+AUTO_MESH_KEY = "PhotoFootprint/auto_mesh_folder"
+AUTO_COMMAND_KEY = "PhotoFootprint/auto_helper_command"
+AUTO_OFFSET_KEY = "PhotoFootprint/auto_mesh_offset"
+AUTO_COMMAND_EXAMPLE = "python -m photofootprint.auto.helper"
 USER_ROLE = compat.enum_qt("ItemDataRole", "UserRole")
 
 
@@ -244,6 +249,22 @@ class FootprintDock(QgsDockWidget):
             "trusted fit moves the heading and pitch sliders; Save keeps it.")
         self.skyline_button.clicked.connect(self.check_skyline)
         buttons.addWidget(self.skyline_button)
+        self.auto_button = QPushButton("Auto-correct (mesh)")
+        self.auto_button.setToolTip(
+            "Match the photo to a textured 3D mesh of the area (e.g. a drone or city mesh) and correct its heading, "
+            "pitch, roll and position automatically. Needs the helper program (a Python with PyTorch and RoMa). "
+            "A result most matches agree with is applied; an unsure one is shown with a warning; Save keeps it.")
+        self.auto_button.clicked.connect(lambda: self.auto_correct())
+        buttons.addWidget(self.auto_button)
+        self.auto_settings_button = QPushButton("Mesh…")
+        self.auto_settings_button.setToolTip("Choose the mesh folder, its offset and the helper command.")
+        self.auto_settings_button.clicked.connect(lambda: self.auto_settings())
+        buttons.addWidget(self.auto_settings_button)
+        self._auto_task = None
+        self._auto_msg = ""
+        self._auto_timer = QTimer(self)
+        self._auto_timer.setInterval(500)
+        self._auto_timer.timeout.connect(lambda: self.status.setText(f"Auto-correct: {self._auto_msg}"))
 
         # --- lookup results
         self.results = QListWidget()
@@ -376,7 +397,7 @@ class FootprintDock(QgsDockWidget):
         self.pitch.set_value(setup.pitch)
         self._photo = (layer, feat.id(), setup, feat.geometry(), attrs)
         self.save_button.setEnabled(True)
-        self.apply_button.setEnabled(str(attrs.get("heading_source")) in ("corrected_1", "corrected_2", "skyline")
+        self.apply_button.setEnabled(str(attrs.get("heading_source")) in ("corrected_1", "corrected_2", "skyline", "auto_mesh")
                                      and attrs.get("heading_exif") not in (None, "")
                                      and str(attrs.get("heading_exif")) != "NULL")
 
@@ -869,6 +890,139 @@ class FootprintDock(QgsDockWidget):
 
     # ------------------------------------------------------------ save
 
+    # ------------------------------------------------------------ auto-correct (mesh)
+
+    @staticmethod
+    def _auto_values():
+        s = QgsSettings()
+        return (str(s.value(AUTO_MESH_KEY, "") or ""), str(s.value(AUTO_COMMAND_KEY, "") or ""),
+                str(s.value(AUTO_OFFSET_KEY, "0 0 0") or "0 0 0"))
+
+    def auto_settings(self):
+        """Ask for the mesh folder, the helper command and the mesh offset. True when all were given."""
+        mesh, cmd, off = self._auto_values()
+        folder = QFileDialog.getExistingDirectory(
+            self, "Folder of textured OBJ mesh tiles (same CRS as the elevation model)", mesh)
+        if not folder:
+            return False
+        cmd, ok = QInputDialog.getText(
+            self, "Auto-correct helper", "Command that runs the helper (a Python with PyTorch and RoMa):",
+            text=cmd or AUTO_COMMAND_EXAMPLE)
+        if not ok or not cmd.strip():
+            return False
+        off, ok = QInputDialog.getText(
+            self, "Mesh offset", "Added to every mesh vertex (x y z, metres). 0 0 0 if the mesh is in map coordinates:",
+            text=off)
+        if not ok:
+            return False
+        s = QgsSettings()
+        s.setValue(AUTO_MESH_KEY, folder)
+        s.setValue(AUTO_COMMAND_KEY, cmd.strip())
+        s.setValue(AUTO_OFFSET_KEY, off.strip() or "0 0 0")
+        self.status.setText(f"Auto-correct will use the mesh in {folder}.")
+        return True
+
+    def auto_request(self):
+        """The helper request for the selected photo, from the sliders' pitch and roll, the phone's heading
+        (or none, to search all round) and the GPS fix."""
+        mesh, cmd, off = self._auto_values()
+        offset = [float(v) for v in off.replace(",", " ").split()]
+        if len(offset) != 3:
+            raise ValueError("the mesh offset needs three numbers (x y z)")
+        layer, fid, setup0, _, attrs = self._photo
+        s = self.current_setup()
+        prep = self._prepared()
+        gx, gy = self._gps_xy()
+        centre = camera_centre(prep.window, gx, gy, s.height_agl)
+        if centre is None:
+            raise ValueError("the photo position is outside the elevation model")
+        try:
+            hsd = float(attrs.get("heading_sd"))
+            hsd = hsd if hsd == hsd and hsd > 0 else None
+        except (TypeError, ValueError):
+            hsd = None
+        known = setup0.heading is not None
+        if known and hsd is None:
+            hsd = HEADING_SD["exif"]
+        path = resolve_photo_path(str(attrs.get("path") or ""), layer.source())
+        photo = auto_client.photo_request(fid, path, s.camera, centre, s.heading if known else None, s.pitch, s.roll,
+                                          self._position_sd(), hsd if known else None)
+        return mesh, cmd, auto_client.request(mesh, [photo], offset)
+
+    def auto_correct(self, sync=False):
+        """Runs the helper on the selected photo, in the background (sync=True waits: for tests)."""
+        if self._photo is None:
+            self.status.setText("Select a photo first.")
+            return None
+        if self._dem is None:
+            self.status.setText("Choose an elevation model first.")
+            return None
+        if self._auto_task is not None:
+            self.status.setText("Auto-correct is already running.")
+            return None
+        mesh, cmd, _ = self._auto_values()
+        if (not mesh or not cmd) and (sync or not self.auto_settings()):
+            if sync:
+                self.status.setText("Set the mesh folder and helper command first (Mesh…).")
+            return None
+        try:
+            mesh, cmd, req = self.auto_request()
+        except Exception as e:
+            self.status.setText(f"Can't auto-correct: {e}")
+            return None
+        key = (self._photo[0].id(), self._photo[1])
+        self._auto_msg = "starting the helper (the first run loads the mesh and the matcher; this can take a minute)"
+        self.status.setText(f"Auto-correct: {self._auto_msg}")
+
+        def progress(line):
+            self._auto_msg = line
+
+        if sync:
+            try:
+                ans = auto_client.run_helper(cmd, req, on_progress=progress)
+            except Exception as e:
+                return self._auto_done(e, None, key)
+            return self._auto_done(None, ans, key)
+
+        def work(task):
+            return auto_client.run_helper(cmd, req, on_progress=progress, cancelled=task.isCanceled)
+
+        def finished(exception, answer=None):
+            self._auto_done(exception, answer, key)
+
+        self._auto_task = QgsTask.fromFunction("PhotoFootprint auto-correct", work, on_finished=finished)
+        self.auto_button.setEnabled(False)
+        self._auto_timer.start()
+        QgsApplication.taskManager().addTask(self._auto_task)
+        return None
+
+    def _auto_done(self, exception, answer, key):
+        self._auto_task = None
+        self._auto_timer.stop()
+        self.auto_button.setEnabled(True)
+        if exception is not None:
+            self.status.setText(f"Auto-correct failed: {exception}")
+            return None
+        res = (answer or {}).get("results") or [{}]
+        res = res[0]
+        if self._photo is None or (self._photo[0].id(), self._photo[1]) != key:
+            self.status.setText("Auto-correct finished for a photo that is no longer selected; select it and run again.")
+            return None
+        c = auto_client.to_correction(res)
+        if c is None:
+            self.status.setText(auto_client.describe(res))
+            return res
+        self._reset_correction()
+        self.correction = c
+        self.heading.set_value((c.heading - self._grid_offset()) % 360.0)   # slider shows true bearing
+        self.pitch.set_value(c.pitch)
+        self._roll = c.roll
+        self._moved = (c.x, c.y) if c.position_solved and c.x is not None else None
+        self.update_footprint()
+        took = f" ({res.get('seconds')} s on {answer.get('device')})" if res.get("seconds") is not None else ""
+        self.status.setText(auto_client.describe(res) + took)
+        return res
+
     def save(self):
         if self._photo is None:
             return
@@ -914,6 +1068,10 @@ class FootprintDock(QgsDockWidget):
 
     def cleanup(self):
         self.timer.stop()
+        self._auto_timer.stop()
+        if self._auto_task is not None:
+            self._auto_task.cancel()
+            self._auto_task = None
         self._toggle_find_tool(False)
         self._reset_correction()
         self._photo_layer_changed(None)
