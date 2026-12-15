@@ -92,3 +92,21 @@ called from Windows QGIS).
 Unsure and failed photos were left as the phone recorded them (not applied). With a compass, the gate let no
 wrong correction through in 50 photos. Without a heading, 1 in 10 confident results was wrong, so the
 search-all-round case needs a stricter gate: e.g. require the best direction to clearly beat the second best.
+
+### Stricter gate for the no-heading search (rival direction), 60 photos
+
+With no compass the helper tries 6 start headings. New rule: if another direction lands on a genuinely different
+pose (> 5 deg away) with at least winner/1.5 agreeing matches, the verdict is unsure. Run: 60 validation photos
+(bench/egen_helper_check.py, no heading, SHIFT 3), rule chosen with bench/rival_gate.py (design = even rows,
+validate = odd rows).
+
+| winner / rival ratio | good kept confident (of 59) | wrong confident |
+|---|---|---|
+| none | 51 | 1 |
+| 1.2 | 50 | 1 |
+| **1.5 (chosen)** | **49** | **0** |
+| 2.0 | 47 | 0 |
+| 3.0 | 32 | 0 |
+
+The one wrong result (7.5 deg, 3.2 m) had a rival at 1.28x. Only one wrong case in 60, so this is a guard, not a
+measured rate. Confident accuracy (before the rule): 0.26 deg / 0.56 m median, 98 % within 2 m and 5 deg; 69 s/photo.

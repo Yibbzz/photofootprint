@@ -26,7 +26,8 @@ MIN_SHARE = 0.5        # share of all matches that must agree for 'confident'
 MAX_TURN_DEG = 45.0    # do no harm: never turn the photo further than this from where the search started
 MAX_MOVE_SD = 4.0      # ... or move it further than this many GPS standard deviations
 RIVAL_DEG = 5.0        # search all round: a direction whose pose differs from the winner's by more than this...
-RIVAL_RATIO = 1.0      # ...must have fewer than winner/RIVAL_RATIO agreeing matches (set from data: see RESULTS)
+RIVAL_RATIO = 1.5      # ...must have fewer than winner/RIVAL_RATIO agreeing matches (60 no-heading photos: the one
+                       # wrong confident result had a rival at 1.28x; 1.5 stopped it, costing 2 of 59 good ones)
 MIN_POSITION_SD = 1.0  # m: floor for the reported 1-sd position after an automatic fix (bench p90 1.45 m)
 
 
