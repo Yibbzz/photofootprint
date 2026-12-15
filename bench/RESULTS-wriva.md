@@ -73,3 +73,22 @@ The gate held in both cases: nothing wrong was applied. On this site, neither a 
 mesh from sparse earlier street photos is a usable reference. Matching photo to photo directly, with no mesh
 (bench/egen_p2p.py, which corrected heading well on egenioussBench), is the more promising use of earlier
 photos. Not yet tested here.
+
+## Third try: photo to photo, no mesh (bench/wriva_p2p.py), 30 spring-2023 queries
+
+References: the 408 autumn-2022 photos with their surveyed poses (stand-ins for earlier photos already located).
+Per query: start from its phone GPS, heading = surveyed + N(0, 15 deg). Candidates: 2022 photos 3-30 m from the
+GPS position and within 60 deg of the start heading. Then RoMa, essential matrix and relative rotation; best of up
+to 3 references by inliers. 28 of 30 queries had a reference; about 17 s each. Start heading error: median 10.1 deg.
+
+| kept when matches agreeing | kept | heading median | within 2 deg | wrong (> 5 deg) |
+|---|---|---|---|---|
+| all answers | 28 | 1.73 | 57 % | 7 |
+| >= 50 % | 23 | 1.14 | 70 % | 4 |
+| >= 70 % | 16 | 1.09 | 81 % | 1 |
+| **>= 80 %** | **15** | **1.05** | **87 %** | **0** |
+
+All 7 wrong answers came from references 15-24 m away or with a low agreeing share. Across seasons, matching to
+the nearest earlier photos works where the meshes did not: about half the photos get a heading within about 1 deg,
+and none wrong. Small sample (28); the rule needs a larger run before it goes into the plugin. Position is not
+corrected by this method (see the photo-to-photo position results in RESULTS-egenioussBench.md).
