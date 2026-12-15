@@ -22,6 +22,7 @@ RANGE_M = 250.0
 SKY_RGB = (170, 190, 215)
 NO_TEXTURE_RGB = (128, 128, 128)
 CACHE_VERSION = 1
+MAX_PER_TRIANGLE = 20000   # large flat triangles near a ground-level camera (e.g. a car park) need many points
 
 
 def _parse_obj(path):
@@ -84,6 +85,23 @@ def _textures(obj_path, mats, mtllibs):
     return [order[0] if m is None and order else found.get(m) for m in mats]
 
 
+def _v_flipped(tex, uv, sample=20000):
+    """True if texture v runs bottom-up (the OBJ standard, e.g. Skyline/Pix4D), False if top-down (OpenMVS).
+    Exporters disagree; texture atlases pad with black, so the right reading puts fewer triangle centres on black."""
+    if len(uv) == 0:
+        return True
+    c = uv.mean(axis=1)
+    if len(c) > sample:
+        c = c[np.random.default_rng(0).choice(len(c), sample, replace=False)]
+    H, W = tex.shape[:2]
+    u = np.clip((c[:, 0] % 1.0) * W, 0, W - 1).astype(np.int64)
+
+    def black(v):
+        return float((tex[np.clip(v * H, 0, H - 1).astype(np.int64), u].astype(int).sum(1) < 30).mean())
+
+    return black(1 - c[:, 1] % 1.0) <= black(c[:, 1] % 1.0)
+
+
 class MeshScene:
     def __init__(self, mesh_dir, offset=(0.0, 0.0, 0.0), device=None, cache_dir=None, log=print):
         self.dev = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -114,7 +132,8 @@ class MeshScene:
                     texs.append(None)
             if not texs or all(t is None for t in texs):
                 self.untextured += 1
-            self.tiles.append(dict(tri=tri, uv=d["uv"], mi=d["mi"], tex=texs, cen=tri.mean(axis=1),
+            flips = [_v_flipped(tex, d["uv"][d["mi"] == k]) if tex is not None else True for k, tex in enumerate(texs)]
+            self.tiles.append(dict(tri=tri, uv=d["uv"], mi=d["mi"], tex=texs, flip=flips, cen=tri.mean(axis=1),
                                    lo=tri.reshape(-1, 3).min(0), hi=tri.reshape(-1, 3).max(0)))
         self.bounds = (min(t["lo"][0] for t in self.tiles), min(t["lo"][1] for t in self.tiles),
                        max(t["hi"][0] for t in self.tiles), max(t["hi"][1] for t in self.tiles))
@@ -142,13 +161,25 @@ class MeshScene:
             m = d < RANGE_M
             if not m.any():
                 continue
+            # only triangles in (or straddling) the view: the point budget goes where the camera looks
+            idx_m = np.nonzero(m)[0]
+            q = (t["cen"][idx_m] - c) @ pose.matrix                    # camera frame (x right, y forward, z up)
+            rad = np.linalg.norm(t["tri"][idx_m] - t["cen"][idx_m][:, None], axis=2).max(1)
+            th = np.tan(np.radians(min(camera.hfov / 2 + 5, 89)))
+            tv_ = np.tan(np.radians(min(camera.vfov / 2 + 5, 89)))
+            fwd = np.maximum(q[:, 1], 0)
+            inview = ((q[:, 1] > -rad) & (np.abs(q[:, 0]) <= fwd * th + 2 * rad)
+                      & (np.abs(q[:, 2]) <= fwd * tv_ + 2 * rad))
+            m[idx_m[~inview]] = False
+            if not m.any():
+                continue
             tri, uv, mi, d = t["tri"][m], t["uv"][m], t["mi"][m], d[m]
             e1, e2 = tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]
             cr = np.stack([e1[:, 1] * e2[:, 2] - e1[:, 2] * e2[:, 1], e1[:, 2] * e2[:, 0] - e1[:, 0] * e2[:, 2],
                            e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]], axis=1)
             area = 0.5 * np.linalg.norm(cr, axis=1)
             spacing = np.clip(d / f * 1.2, 0.02, 2.0)
-            n = np.minimum(np.ceil(area / spacing ** 2).astype(np.int64), 400) + 1
+            n = np.minimum(np.ceil(area / spacing ** 2).astype(np.int64), MAX_PER_TRIANGLE) + 1
             if n.sum() > budget:
                 n = np.maximum(1, (n * budget / n.sum()).astype(np.int64))
             budget -= int(n.sum())
@@ -169,7 +200,8 @@ class MeshScene:
                     continue
                 H, W = tex.shape[:2]
                 tu = np.clip((UV[sel, 0] % 1.0) * W, 0, W - 1).astype(np.int64)
-                tv = np.clip((1 - UV[sel, 1] % 1.0) * H, 0, H - 1).astype(np.int64)
+                vv = UV[sel, 1] % 1.0
+                tv = np.clip(((1 - vv) if t["flip"][k] else vv) * H, 0, H - 1).astype(np.int64)
                 col[sel] = tex[tv, tu]
             pts_all.append(torch.from_numpy(P).to(dev))
             col_all.append(torch.from_numpy(col).to(dev))
