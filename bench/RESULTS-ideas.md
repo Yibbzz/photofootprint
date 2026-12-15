@@ -1,0 +1,50 @@
+# Ideas from the research review: first tests (2026-12-15/16)
+
+Ideas from an outside review of the project's gaps. Each was given a cheap test on data we already have. All
+numbers are small samples.
+
+## 1. Spreading a position fix to photos taken just before or after (idea 9)
+
+If phone GPS errors drift slowly, a corrected position could carry over to time-neighbours, as heading does.
+
+- **WRIVA A01 cannot test this.** Its "phone GPS" errors are uncorrelated even between photos under 5 s apart
+  (correlation 0.02 east and north over 644 pairs). They are zero-mean with a 4-5 m spread, so they look like
+  independent simulated noise per photo; the GPS heights scatter by about 17 m too. The WRIVA position results
+  remain a fair test of starting from about 6 m off, but not of real GPS behaviour over time.
+- **Mapillary Wellington (33,112 real phone photos, GPS vs Mapillary's computed position):**
+
+| time gap | error left after carrying a perfect fix | GPS alone | better than GPS |
+|---|---|---|---|
+| 0-5 s | 1.30 m | 2.95 m | 69 % |
+| 5-15 s | 2.60 m | 2.79 m | 50 % |
+| 15-60 s | 3.57 m | 2.78 m | 38 % |
+| 1-5 min | 4.45 m | 2.76 m | 31 % |
+
+Phone GPS error is correlated only over a few seconds, unlike compass error. Carrying a position fix helps only
+for photos within about 5 s (bursts), and hurts beyond about 15 s. Caveat: Mapillary's computed positions have
+their own correlated error.
+
+## 2. Heading from building edges vs mapped wall directions (idea 1; bench/egen_vp.py)
+
+No matcher, no reference photos, CPU only.
+- Straight segments (OpenCV LSD) in the undistorted photo, with the phone's pitch and roll, give horizontal
+  directions relative to the camera.
+- The heading that best lines them up (modulo 180 deg) with LoD2 wall directions near the phone's GPS position
+  wins.
+- Search: compass +- 40 deg. Gate: the best heading's score with no rival above RIVAL of it, more than 4 deg away.
+
+egenioussBench, 80 validation photos. Compass: truth + N(0, 15 deg) for 90 %, uniform for 10 % (median 12 deg
+off, 10 photos more than 40 deg off).
+
+| gate (rival at most) | kept | median | within 2 deg | wrong (> 5 deg) |
+|---|---|---|---|---|
+| 0.9 | 73 | 1.66 | 55 % | 14 |
+| 0.6 | 35 | 0.62 | 69 % | 5 |
+| 0.5 | 27 | 0.50 | 74 % | 4 |
+| 0.6, compass within 40 deg (70 photos) | 31 | **0.48** | | **1 (5.5 deg)** |
+
+Four of the five wrong answers at 0.6 started 108-174 deg off. They snapped to a wall direction 90 or 180 deg
+away: rectangular buildings repeat every 90 deg, so this cue cannot catch a grossly wrong compass by itself.
+**Use:** a refinement for a compass that is roughly right. It needs a second, independent cue (skyline, mesh,
+photo-to-photo, or a visibility check against the elevation model) to rule out 90/180 deg errors before it may
+apply anything. Licence-clean, milliseconds per photo, works where only a building map exists (LoD2 or OSM).
