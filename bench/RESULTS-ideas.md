@@ -106,3 +106,32 @@ Phone photos taken at eye level along a street see a thin wedge of near ground a
 by parked cars. That is too little for matching against an aerial view. Same conclusion as for the
 orthophoto-draped elevation model earlier: top-down references do not work for street-level phone photos.
 Dropped.
+
+### Building edges on all 412 egenioussBench photos (larger sample)
+
+| gate | kept | median | within 2 deg | wrong (> 5 deg) |
+|---|---|---|---|---|
+| rival <= 0.6, all compasses | 218 of 412 | 0.89 | 72 % | 33 |
+| rival <= 0.5, all compasses | 147 | 0.76 | 77 % | 21 |
+| rival <= 0.6, compass within 40 deg (375) | 196 | 0.79 | | **12 (6 %)** |
+
+The 80-photo sample (1 wrong) was lucky. On its own the edge method gets about 6 % wrong even when the compass is
+roughly right, so it may not apply anything alone. It is a useful independent vote, for example to confirm a
+photo-to-photo or mesh answer, or to choose between rival headings in the all-round search.
+
+## Summary of this round
+
+| idea | verdict |
+|---|---|
+| position from earlier photos + elevation model | **works**: in the plugin; 100 WRIVA photos, 68 moved to 0.61 m median from 5.7 m GPS, 0 wrong headings |
+| magnetic headings (Samsung) | **bug fixed**: WMM2025 declination at import |
+| lens distortion in photo matching | **matters**: strict-rule position 0.45 -> 0.36 m, heading 0.87 -> 0.34 deg |
+| spreading a position fix over time | only within about 5 s (real phone GPS); WRIVA GPS is simulated noise |
+| compass error structure | clusters at -90/+90/180; per-make bias (LG +19.7 deg): try those directions first, learn per device |
+| building edges vs LoD2 walls | 0.8 deg median where it answers, but 6 % wrong alone: a vote, not a corrector |
+| skyline to settle 90/180 deg | too weak on narrow streets |
+| ground vs orthophoto | does not work for street-level photos |
+
+Not tested (need installs or more days): monocular metric depth matched to the elevation model (Depth Anything 3,
+licence to verify), multi-view models (MapAnything Apache variant), a session-wide joint adjustment, and
+semantic render-and-compare.
