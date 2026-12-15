@@ -119,3 +119,20 @@ distances. In use only GPS distances are known (about 5-10 m error), so the plug
 
 40 spring-2023 photos, start heading median 10.1 deg, about 17 s per photo:
 confident 15 (median 0.64 deg, 80 % within 2 deg, 0 wrong), unsure 14 (5 wrong, not applied by default), failed 11.
+
+## Fourth try: position from earlier photos (bench/wriva_p2p_pos.py), 40 spring-2023 queries
+
+Two autumn-2022 photos with surveyed poses (nearest pair within 30 m, 1.5-20 m apart) give a depth map by
+triangulating RoMa's dense warp. The new photo is matched to one of them, and PnP + RANSAC gives its full pose.
+Two pairs were tried per photo. Phone GPS error: median 6.7 m. 32 of 40 got an answer (about 25-50 s each).
+
+| rule | kept | position median | worst | heading wrong (> 5 deg) |
+|---|---|---|---|---|
+| any answer | 32 | 0.7 m | 46 m | many |
+| >= 200 matches agreeing | 24 | 0.57 m | 8.2 m | 2 |
+| **>= 200 agreeing, share >= 60 %, second pair within 1.5 m** | **14** | **about 0.45 m** | **2.4 m** | **1 (5.3 deg)** |
+
+The wrong answers with many matches came from shares near 50 %. Two of them (8.2 m and 38 m) had a second pair
+that agreed, so agreement between pairs alone is not enough: the share matters. Small sample: the rule needs a
+larger run before it goes into the plugin. This is the first method here that corrects position without a mesh,
+from about 7 m to about half a metre.
