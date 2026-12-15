@@ -59,7 +59,7 @@ The result is a point layer with one point per photo. Photos without a GPS posit
 
 - `no_heading`: the photo has no compass direction. It still appears, but it has no footprint until you set a heading in the photo panel.
 - `no focal length: assumed 26 mm`: the field of view is a guess. Check `fov_source`: anything but `default` came from the photo itself.
-- `heading is magnetic, not true north`: a few cameras record magnetic bearings. They are used as if they were true. The error equals the local magnetic declination: about 1° in Britain in the 2020s, more elsewhere. Add the declination to `heading` if it matters.
+- `compass heading was magnetic: declination +X deg added for true north`: some phones (Samsung, for example) record compass headings relative to magnetic north. The importer turns them to true north with the World Magnetic Model (WMM2025, valid 2025-2030) at the photo's position and date. The declination is about 1° in Britain, about 20-23° in New Zealand and about -11° on the US east coast. Layers imported with an older version still hold the magnetic value: re-import those photos.
 - Headings are true bearings (from true north). The plugin converts them to your map's grid north itself.
 
 ### From Mapillary
