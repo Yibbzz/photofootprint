@@ -136,3 +136,14 @@ The wrong answers with many matches came from shares near 50 %. Two of them (8.2
 that agreed, so agreement between pairs alone is not enough: the share matters. Small sample: the rule needs a
 larger run before it goes into the plugin. This is the first method here that corrects position without a mesh,
 from about 7 m to about half a metre.
+
+### With lens distortion corrected (UNDIST=1; the earlier runs ignored the calibration's k1 = 0.15)
+
+Same 40 queries and code; images undistorted with the reference calibration before matching.
+
+| rule | distortion ignored | distortion corrected |
+|---|---|---|
+| >= 200 agreeing | 24 kept, 0.57 m, heading 1.21 deg, 2 wrong | 25 kept, 0.45 m, heading 0.72 deg, 3 wrong |
+| strict (>= 200, share >= 60 %, second pair within 1.5 m) | 14 kept, 0.45 m (max 2.4), heading 0.87, 1 wrong | **14 kept, 0.36 m (max 2.0), heading 0.34, 0 wrong** |
+
+The heading-only photo-to-photo results above also ignored distortion, so they are likely pessimistic.

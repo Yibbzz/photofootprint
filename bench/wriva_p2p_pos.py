@@ -7,7 +7,7 @@ Per query (spring 2023; start = phone GPS, heading + N(0, 15 deg)):
 3. RoMa query <-> A: query pixels get the 3D point of their A pixel; PnP + RANSAC gives the query's full pose.
 Do-no-harm rule candidates are printed at the end. Data: IARPA WRIVA, CC BY 4.0.
 Usage: python -m bench.wriva_p2p_pos A01_DIR N OUT.jsonl"""
-import datetime, json, math, sys, time
+import datetime, json, math, os, sys, time
 import numpy as np
 from osgeo import gdal  # noqa: F401  (before torch)
 import cv2
@@ -17,6 +17,7 @@ from photofootprint.camera.model import rotation
 from photofootprint.auto.photos import to_hpr
 
 A, N, out = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+UNDIST = os.environ.get("UNDIST", "0") == "1"
 rng = np.random.default_rng(5)
 dev = torch.device('cuda')
 from romatch import roma_outdoor
@@ -37,6 +38,10 @@ _img = {}
 def img(g):
     if g['name'] not in _img:
         im = cv2.cvtColor(cv2.imread(f'{A}/ground/images/{g["name"]}'), cv2.COLOR_BGR2RGB)
+        if UNDIST:   # Brown model from the reference calibration (Pix4D R1-R3, T1-T2), scaled to this image size
+            k = g['intrinsics']; s = im.shape[1] / k['columns']
+            Kf = np.array([[k['fx'] * s, 0, k['cx'] * s], [0, k['fy'] * s, k['cy'] * s], [0, 0, 1]])
+            im = cv2.undistort(im, Kf, np.array([k['k1'], k['k2'], k['p1'], k['p2'], k['k3']]))
         if len(_img) > 60:
             _img.pop(next(iter(_img)))
         _img[g['name']] = (cv2.resize(im, (W, H), interpolation=cv2.INTER_AREA), W / im.shape[1], H / im.shape[0])
