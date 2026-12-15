@@ -1,0 +1,120 @@
+"""Real photos: egenioussBench validation images against the untextured DSM built by bench.egen_prep.
+
+Per photo: undistort (their Pix4D lens model) and halve to 480x640; start from the Android pose (position,
+pitch, roll as recorded; heading minus the dataset-wide median offset, a convention difference in their export,
+so the remaining heading error is the photo-to-photo compass error); camera height = lowest DSM within 2 m
++ 1.5 m. Render the DSM from that pose, match photo <-> render (MATCHER=roma|lightglue), lift matches to 3D
+with the render, RANSAC + correct.solve with a 5 m GPS prior. Error against their ground truth.
+Usage: python -m bench.egen_run DSM POSES.json IMGDIR OUT.jsonl N [overlay_dir]"""
+import json, math, os, sys, time
+import numpy as np
+from osgeo import gdal  # noqa: F401  (before torch)
+import cv2
+import torch
+from PIL import Image
+from photofootprint.terrain.dem import Dem
+from photofootprint.camera.model import PinholeCamera, Pose
+from photofootprint.camera import correct
+from bench.render import render
+
+dsm_p, poses_p, imgdir, out, N = sys.argv[1:6]; N = int(N)
+overlay = sys.argv[6] if len(sys.argv) > 6 else None
+MATCHER = os.environ.get('MATCHER', 'roma')
+GPS_SD = 5.0
+MULTI = os.environ.get('MULTI', '0') == '1'          # search all headings (as for a bad compass) or refine only
+MAX_TURN = float(os.environ.get('MAX_TURN', '45'))   # RANSAC hypotheses further than this from the start are dropped
+wrap = lambda x: (x + 180) % 360 - 180
+rng = np.random.default_rng(1)
+dev = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+# camera: 960x1280, sensor 25.4 x 33.87 mm, f 27.505 mm, Pix4D radial/tangential distortion
+PXMM = 960 / 25.39996800000000121145
+K = np.array([[27.505 * PXMM, 0, 12.7008 * PXMM], [0, 27.505 * PXMM, 16.8111 * PXMM], [0, 0, 1]])
+DIST = np.array([0.0920696, -0.1442057, 0.00071974, 0.00030026, 0.0911841])   # k1 k2 p1 p2 k3 (OpenCV order)
+S = 0.5
+cam = PinholeCamera(480, 640, K[0, 0] * S, K[0, 2] * S, K[1, 2] * S)
+
+if MATCHER == 'roma':
+    from romatch import roma_outdoor
+    roma = roma_outdoor(device=dev, coarse_res=420, upsample_res=(640, 480), use_custom_corr=False)
+else:
+    from lightglue import LightGlue, ALIKED
+    from lightglue.utils import rbd
+    ext = ALIKED(max_num_keypoints=2048).eval().to(dev); mat = LightGlue(features='aliked').eval().to(dev)
+
+
+def match(a, b):   # a, b: HxWx3 uint8
+    with torch.no_grad():
+        if MATCHER == 'roma':
+            warp, cert = roma.match(Image.fromarray(a), Image.fromarray(b), device=dev)
+            m, c = roma.sample(warp, cert, num=1500)
+            ka, kb = roma.to_pixel_coordinates(m, a.shape[0], a.shape[1], b.shape[0], b.shape[1])
+            return ka.cpu().numpy(), kb.cpu().numpy()
+        t = lambda im: torch.from_numpy(np.moveaxis(im, -1, 0).astype(np.float32) / 255).to(dev)
+        f0, f1 = ext.extract(t(a)), ext.extract(t(b)); m = mat({'image0': f0, 'image1': f1})
+        f0, f1, m = [rbd(x) for x in (f0, f1, m)]; idx = m['matches'].cpu().numpy()
+        return f0['keypoints'].cpu().numpy()[idx[:, 0]], f1['keypoints'].cpu().numpy()[idx[:, 1]]
+
+
+def robust(P, centre, h0, p0, iters=200, tol=1.5):
+    best = None
+    for _ in range(iters):
+        s = rng.choice(len(P), 4, replace=False)
+        try: c = correct.solve(cam, centre, h0, p0, 0.0, P[s], position_sd=GPS_SD, multistart=MULTI)
+        except Exception: continue
+        if abs(wrap(c.heading - h0)) > MAX_TURN or c.moved_m > 4 * GPS_SD: continue
+        e = correct.angular_errors(cam, (c.x, c.y, centre[2]), c.heading, c.pitch, c.roll, P)
+        inl = np.nonzero(e < tol)[0]
+        if best is None or len(inl) > len(best): best = inl
+    return best
+
+
+D = Dem(dsm_p)
+rows = json.load(open(poses_p))
+rows = [r for r in rows if 'android' in r]
+wrap = lambda x: (x + 180) % 360 - 180
+OFF = float(np.median([wrap(r['android']['heading'] - r['gt']['heading']) for r in rows]))
+print('android heading offset removed', round(OFF, 1), flush=True)
+pick = rows if N >= len(rows) else [rows[i] for i in np.linspace(0, len(rows) - 1, N).astype(int)]
+f = open(out, 'w')
+for k, r in enumerate(pick):
+    t0 = time.time(); g, an = r['gt'], r['android']
+    img = cv2.cvtColor(cv2.imread(os.path.join(imgdir, r['image'])), cv2.COLOR_BGR2RGB)
+    img = cv2.resize(cv2.undistort(img, K, DIST), (480, 640), interpolation=cv2.INTER_AREA)
+    try:
+        win = D.window(an['x'], an['y'], 500)
+        zg = win.value_at(an['x'], an['y'])
+        ring = [win.value_at(an['x'] + dx, an['y'] + dy) for dx in (-2, 0, 2) for dy in (-2, 0, 2)]
+        ring = [z for z in ring if z is not None and np.isfinite(z)]
+        z = (min(ring) if ring else zg) + 1.5
+    except Exception as e:
+        f.write(json.dumps(dict(image=r['image'], error=str(e)[:80])) + '\n'); continue
+    start = Pose(an['x'], an['y'], z, (an['heading'] - OFF) % 360, an['pitch'], an['roll'])
+    truth = Pose(g['x'], g['y'], g['z'], g['heading'], g['pitch'], g['roll'])
+    row = dict(image=r['image'], err_heading_start=abs(wrap(start.heading - g['heading'])),
+               err_pos_start=math.hypot(an['x'] - g['x'], an['y'] - g['y']), z_err=z - g['z'])
+    if overlay and k < 4:
+        os.makedirs(overlay, exist_ok=True)
+        tr = render(D.window(g['x'], g['y'], 500), cam, truth, seed=k)
+        im_t = np.moveaxis(tr.image, 0, -1)
+        edges = cv2.Canny(cv2.cvtColor(im_t, cv2.COLOR_RGB2GRAY), 30, 90)
+        blend = img.copy(); blend[edges > 0] = (255, 0, 0)
+        cv2.imwrite(os.path.join(overlay, f'overlay_{k}.jpg'),
+                    cv2.cvtColor(np.hstack([img, im_t, blend]), cv2.COLOR_RGB2BGR))
+    ref = render(win, cam, start, seed=k)
+    ka, kb = match(img, np.ascontiguousarray(np.moveaxis(ref.image, 0, -1)))
+    P = []
+    for (u0, v0), (u1, v1) in zip(ka, kb):
+        X = ref.hit[min(int(v1), 639), min(int(u1), 479)]
+        if np.all(np.isfinite(X)): P.append((u0, v0, *X))
+    row.update(n_matches=len(ka), n_ground=len(P))
+    if len(P) >= 8:
+        P = np.array(P); inl = robust(P, start.centre, start.heading, start.pitch)
+        if inl is not None and len(inl) >= 8:
+            c = correct.solve(cam, start.centre, start.heading, start.pitch, start.roll, P[inl], position_sd=GPS_SD,
+                              multistart=MULTI)
+            row.update(n_inliers=int(len(inl)), err_heading=abs(wrap(c.heading - g['heading'])),
+                       err_pitch=abs(c.pitch - g['pitch']), err_pos=math.hypot(c.x - g['x'], c.y - g['y']),
+                       rms=c.rms_deg)
+    f.write(json.dumps(row) + '\n'); f.flush()
+    print(k, f"{time.time() - t0:.1f}s", row.get('n_inliers'), round(row['err_heading_start'], 1),
+          round(row.get('err_heading', -1), 2), flush=True)
