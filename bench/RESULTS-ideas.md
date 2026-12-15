@@ -48,3 +48,21 @@ away: rectangular buildings repeat every 90 deg, so this cue cannot catch a gros
 **Use:** a refinement for a compass that is roughly right. It needs a second, independent cue (skyline, mesh,
 photo-to-photo, or a visibility check against the elevation model) to rule out 90/180 deg errors before it may
 apply anything. Licence-clean, milliseconds per photo, works where only a building map exists (LoD2 or OSM).
+
+### Can the skyline settle the 90/180 deg ambiguity? (SKY=1)
+
+For each edge answer, the four headings 90 deg apart are scored by skyline agreement with the elevation model
+(columns within 1 deg, shift up to 3 deg, at least 8 columns). The best one is taken if it beats the second by
+0.15. All 80 photos, including the heavy-tailed compass errors:
+
+| gate | kept | median | wrong (> 5 deg) |
+|---|---|---|---|
+| rival <= 0.6, skyline clear | 16 | 1.29 | 4 |
+| rival <= 1.0, skyline clear | 34 | 1.86 | 13 |
+
+Of the 10 photos whose compass was more than 40 deg off, the skyline chose an answer for 6, and 4 were right. On
+these narrow streets the skyline is too weak to make the edge method safe on its own (46 of 80 had no clear
+vote). Not a usable gate. Another independent cue is still needed: the mesh, photo-to-photo, or matching to the
+elevation model's depth.
+(Bug found on the way: undistorted photos have black top corners, which hide the sky from the skyline detector.
+The plugin's skyline check reads the photo as shot, so it is not affected.)

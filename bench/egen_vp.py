@@ -85,6 +85,47 @@ def solve(a, wa, wdir, ww, h0):
     return H[i] % 360, rival, float(S[i])
 
 
+SKY = os.environ.get('SKY', '0') == '1'
+_dsm = None
+
+
+def sky_vote(im, an, h):
+    """Skyline agreement (share of columns within 0.5 deg, small shift allowed) for h, h+90, h+180, h+270.
+    -> (heading of the clear winner or None, sorted agreements)."""
+    global _dsm
+    from photofootprint.terrain.dem import Dem
+    from photofootprint.camera.model import PinholeCamera, Pose
+    from photofootprint.camera import skyline as sk
+    if _dsm is None:
+        _dsm = Dem(os.path.expanduser('~/pf-data/egenious/pf/dsm.tif'))
+    win = _dsm.window(an['x'], an['y'], sk.RANGE_M)
+    ring = [win.value_at(an['x'] + dx, an['y'] + dy) for dx in (-2, 0, 2) for dy in (-2, 0, 2)]
+    ring = [z for z in ring if z is not None and np.isfinite(z)]
+    if not ring:
+        return None, [0, 0]
+    z = min(ring) + 1.5
+    small = cv2.resize(im, (480, 640), interpolation=cv2.INTER_AREA)
+    cam = PinholeCamera(480, 640, K[0, 0] / 2, K[0, 2] / 2, K[1, 2] / 2)
+    img = np.transpose(small, (2, 0, 1))
+    us = sk.column_us(cam, sk.COLS)
+    obs = sk._elevation_deg(cam, us, sk.observed_skyline(img, us))
+    step = math.degrees(2 * math.atan(cam.width / 2 / cam.focal_px)) / sk.COLS
+    scores = []
+    for k in range(4):
+        hh = (h + 90 * k) % 360
+        _, pv, rel = sk.predicted_skyline(win, cam, Pose(an['x'], an['y'], z, hh, an['pitch'], an['roll']), us)
+        r = sk.match(sk._elevation_deg(cam, us, pv), obs, step, max_shift_deg=3.0, inlier_deg=1.0, min_columns=8)
+        scores.append((r.agreement if r is not None else 0.0, hh))
+    if os.environ.get('SKYDBG'):
+        print('DBG ring', len(ring), 'obs', int(np.isfinite(obs).sum()), 'pred', int(np.isfinite(pv).sum()), 'scores', [round(s, 2) for s, _ in scores], flush=True)
+    scores.sort(reverse=True)
+    votes = [s for s, _ in scores]
+    if votes[0] >= 0.3 and votes[0] - votes[1] >= SKY_MARGIN:
+        return scores[0][1], votes
+    return None, votes
+
+
+SKY_MARGIN = float(os.environ.get('SKY_MARGIN', '0.15'))
 rows = [r for r in json.load(open(poses_p)) if 'android' in r]
 OFF = float(np.median([wrap(r['android']['heading'] - r['gt']['heading']) for r in rows]))
 W = walls()
@@ -98,12 +139,18 @@ for r in [rows[i] for i in np.linspace(0, len(rows) - 1, N).astype(int)]:
     bear = np.degrees(np.arctan2(dx, dy))
     vis = (dist < 80) & (dist > 2) & (np.abs(wrap(bear - h0)) < HFOV / 2 + 15)
     im = cv2.cvtColor(cv2.imread(os.path.join(imgdir, r['image'])), cv2.COLOR_BGR2RGB)
+    raw = im
     im = cv2.undistort(im, K, DIST)
     a, wa = line_azimuths(im, an['pitch'], an['roll'])
     row = dict(start=abs(wrap(h0 - g['heading'])), n_walls=int(vis.sum()), n_lines=len(a))
     if vis.sum() and len(a):
         h, rival, score = solve(a, wa, W[vis, 2], W[vis, 3] / np.maximum(dist[vis], 5), h0)
         row.update(err=abs(wrap(h - g['heading'])), rival=rival)
+        if SKY:
+            pick, votes = sky_vote(raw, an, h)   # raw: the undistorted photo has black top corners
+            row.update(sky_votes=votes)
+            if pick is not None:
+                row.update(sky_err=abs(wrap(pick - g['heading'])), sky_margin=votes[0] - votes[1])
     res.append(row)
 ok = [x for x in res if 'err' in x]
 e = np.array([x['err'] for x in ok]); s = np.array([x['start'] for x in res])
@@ -120,3 +167,16 @@ for x in sorted([x for x in ok if x['rival'] <= 0.6 and x['err'] > 5], key=lambd
 k = [x for x in ok if x['start'] <= 40]
 ee = np.array([x['err'] for x in k if x['rival'] <= 0.6])
 print(f'compass within 40 deg ({len(k)} photos), rival <= 0.6: kept {len(ee)} | median {np.median(ee):.2f} | wrong (>5) {int(np.sum(ee > 5))}')
+if SKY:
+    print('--- with the skyline choosing among the four 90-deg candidates (all compass errors)')
+    for th in (0.6, 0.8, 1.0):
+        k = [x for x in ok if x['rival'] <= th and 'sky_err' in x]
+        if k:
+            ee = np.array([x['sky_err'] for x in k])
+            print(f'  rival <= {th}, skyline clear: kept {len(k)} of {len(ok)} | median {np.median(ee):.2f} | within 2 deg {np.mean(ee < 2):.0%} | wrong (>5) {int(np.sum(ee > 5))}')
+    big = [x for x in ok if x['start'] > 40]
+    print(f'  compass > 40 deg off: {len(big)} photos; skyline-chosen answers {sum("sky_err" in x for x in big)}, right (<5) {sum(x.get("sky_err", 99) < 5 for x in big)}')
+    print(f'  photos with no clear skyline vote: {sum("sky_err" not in x for x in ok)}')
+if SKY:
+    v = [x.get('sky_votes') for x in ok if x.get('sky_votes')]
+    print('  votes (best, second) for the first 10:', [tuple(round(a, 2) for a in x[:2]) for x in v[:10]])
