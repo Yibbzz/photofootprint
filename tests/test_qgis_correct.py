@@ -87,7 +87,7 @@ def sequence(qgis_app, tmp_path):
     gpkg = str(tmp_path / "seq.gpkg")
     processing.run("photofootprint:importphotos", {"FOLDER": str(d), "CRS": "EPSG:27700", "OUTPUT": gpkg})
     layer = QgsVectorLayer(gpkg, "seq", "ogr")
-    feats = {f["path"].split("/")[-1][0]: f for f in layer.getFeatures()}
+    feats = {f["path"].replace("\\", "/").split("/")[-1][0]: f for f in layer.getFeatures()}
     x, y = feats["a"]["x"], feats["a"]["y"]
     dem = QgsRasterLayer(write_dem(str(tmp_path / "dsm2.tif"), x, y), "dsm2")
     QgsProject.instance().addMapLayers([layer, dem])
@@ -169,10 +169,19 @@ def test_point_advice_says_what_each_count_corrects():
     assert 'position corrected' in point_advice(5) and 'position corrected' in point_advice(7)
 
 
+def test_check_text_names_the_suspect_and_the_move_warning():
+    from photofootprint.camera.correct import PointCheck
+    from photofootprint.ui.footprint_dock import check_text
+    t = check_text(PointCheck((0.2, 3.1, 0.3, 0.2), 1, True, (0.9, 0.1, 0.8, 0.9)), 5.0)
+    assert "2: 3.1° (suspect)" in t and "Point 2 looks like a wrong match" in t and "Warning" in t
+    assert check_text(PointCheck((0.2, 0.3, 0.2, 0.2), None, False), 5.0).count("suspect") == 0
+    assert check_text(None) == ""
+
+
 def test_point_advice_asks_for_near_and_far():
     from photofootprint.ui.footprint_dock import point_advice
     assert 'near point' in point_advice(2, [120.0, 150.0])
     assert 'far point' in point_advice(2, [20.0, 40.0])
     both = point_advice(5, [20.0, 30.0, 120.0, 140.0, 70.0])
-    assert 'near point' not in both and 'far point' not in both and 'about 1°' in both
+    assert 'Add a near point' not in both and 'Add a far point' not in both and 'about 1°' in both
     assert 'typical' not in point_advice(2, [20.0, 120.0])

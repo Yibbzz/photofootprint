@@ -28,7 +28,7 @@ def scene(qgis_app, tmp_path):
     processing.run("photofootprint:importphotos",
                    {"FOLDER": str(d), "CRS": "EPSG:27700", "OUTPUT": gpkg})
     layer = QgsVectorLayer(gpkg, "photos", "ogr")
-    feats = {f["path"].split("/")[-1]: f for f in layer.getFeatures()}
+    feats = {f["path"].replace("\\", "/").split("/")[-1]: f for f in layer.getFeatures()}   # Windows paths too
     a = feats["a.jpg"]
     x, y = a["x"], a["y"]
     dem = QgsRasterLayer(write_dem(str(tmp_path / "dsm.tif"), x, y, building=(-15, 50, 15, 70, 12.0)), "dsm")
@@ -39,8 +39,10 @@ def scene(qgis_app, tmp_path):
 
 def test_photo_paths_are_stored_relative_and_resolve():
     from photofootprint.paths import resolve_photo_path
-    assert resolve_photo_path("photos/a.jpg", "/data/site/photos.gpkg|layername=photos") == "/data/site/photos/a.jpg"
-    assert resolve_photo_path("/abs/a.jpg", "/data/site/photos.gpkg") == "/abs/a.jpg"
+    import os
+    n = os.path.normpath
+    assert n(resolve_photo_path("photos/a.jpg", "/data/site/photos.gpkg|layername=photos")) == n("/data/site/photos/a.jpg")
+    assert n(resolve_photo_path("/abs/a.jpg", "/data/site/photos.gpkg")) == n("/abs/a.jpg")
 
 
 def test_find_photos_algorithm(scene, tmp_path):

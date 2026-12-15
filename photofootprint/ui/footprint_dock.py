@@ -25,7 +25,7 @@ from qgis.PyQt.QtWidgets import (QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabe
 
 from .. import compat
 from ..camera.attrs import CameraSetup, camera_from_attributes
-from ..camera.correct import HEADING_SD, RECOMMENDED_POINTS, solve
+from ..camera.correct import HEADING_SD, MOVE_WARN_SD, RECOMMENDED_POINTS, check_points, solve
 from ..camera.model import PinholeCamera, Pose
 from ..camera.skyline import RANGE_M as SKY_RANGE_M, check as skyline_check, column_us, load_photo, predicted_skyline
 from ..importer.exif import read_metadata
@@ -117,6 +117,26 @@ def point_advice(n, dists=None):
     return text
 
 
+def check_text(chk, position_sd=None):
+    """Status text for a correct.PointCheck: per-point misfits, a suspect wrong match, a large camera move."""
+    if chk is None:
+        return ""
+    text = ""
+    if chk.misfit_deg:
+        parts = [f"{i + 1}: {m:.1f}°" + (" (suspect)" if i == chk.suspect else "") for i, m in enumerate(chk.misfit_deg)]
+        text += " Misfit of each point when solved from the others: " + ", ".join(parts) + "."
+    if chk.suspect is not None:
+        better = ""
+        if chk.rest_rms_deg:
+            better = f" (the others then fit within {chk.rest_rms_deg[chk.suspect]:.2f}°)"
+        text += (f" Point {chk.suspect + 1} looks like a wrong match{better}: check that its photo and map clicks "
+                 "show the same spot, or press Remove suspect point.")
+    if chk.move_warning:
+        lim = f" ({MOVE_WARN_SD:g} x the GPS uncertainty of {position_sd:.0f} m)" if position_sd else ""
+        text += f" Warning: the camera moved further than the GPS makes plausible{lim}; a point may be wrong."
+    return text
+
+
 class FootprintDock(QgsDockWidget):
     def __init__(self, iface, parent=None):
         super().__init__("PhotoFootprint", parent)
@@ -195,6 +215,13 @@ class FootprintDock(QgsDockWidget):
         buttons.addWidget(self.find_button)
         buttons.addWidget(self.correct_button)
         buttons.addWidget(self.save_button)
+        self.remove_button = QPushButton("Remove last point")
+        self.remove_button.setEnabled(False)
+        self.remove_button.setToolTip(
+            "Drop a matched point and re-solve from the rest. With 4+ points the panel checks each one; a point "
+            "that looks like a wrong match turns red and this button removes it.")
+        self.remove_button.clicked.connect(self.remove_point)
+        buttons.addWidget(self.remove_button)
         self.apply_button = QPushButton("Apply to nearby photos")
         self.apply_button.setEnabled(False)
         self.apply_button.setToolTip(
@@ -613,6 +640,11 @@ class FootprintDock(QgsDockWidget):
 
     def _reset_correction(self):
         self._pairs = []
+        self._check = None
+        self._centre = None
+        if hasattr(self, "remove_button"):
+            self.remove_button.setEnabled(False)
+            self.remove_button.setText("Remove last point")
         self._pending_px = None
         self._roll = None
         self._moved = None
@@ -637,24 +669,62 @@ class FootprintDock(QgsDockWidget):
         try:
             prep = self._prepared()
             z = prep.window.value_at(pt.x(), pt.y())
-            s = self.current_setup()
-            gx, gy = self._gps_xy()                     # the GPS fix anchors the position, always
-            centre = camera_centre(prep.window, gx, gy, s.height_agl)
-            if z is None or centre is None:
+            if z is None:
                 raise ValueError("that spot is outside the elevation model around this photo")
             pairs = self._pairs + [(*self._pending_px, pt.x(), pt.y(), float(z))]
-            c = solve(s.camera, centre, s.heading if s.heading is not None else 0.0, s.pitch, s.roll, pairs,
-                      position_sd=self._position_sd())
+            c = self._solve_pairs(pairs)
         except Exception as e:
             self.status.setText(f"Can't use that point: {e}")
             return None
-        self._pairs = pairs
         self._pending_px = None
         m = self._marker(QColor(44, 160, 44), "ICON_CIRCLE")
         m.setCenter(point)
         m.setVisible(True)
         self.pick_markers.append(m)
         self.canvas.unsetMapTool(self.pick_tool)
+        self._show_correction(c)
+        return c
+
+    def _solve_pairs(self, pairs):
+        """Solve from pairs (dem CRS) from the current sliders and the GPS fix; stores pairs and the check."""
+        prep = self._prepared()
+        s = self.current_setup()
+        gx, gy = self._gps_xy()                     # the GPS fix anchors the position, always
+        centre = camera_centre(prep.window, gx, gy, s.height_agl)
+        if centre is None:
+            raise ValueError("the photo position is outside the elevation model")
+        c = solve(s.camera, centre, s.heading if s.heading is not None else 0.0, s.pitch, s.roll, pairs,
+                  position_sd=self._position_sd())
+        self._check = check_points(s.camera, centre, s.heading if s.heading is not None else 0.0, s.pitch, s.roll,
+                                   pairs, position_sd=self._position_sd(), correction=c)
+        self._pairs = list(pairs)
+        self._centre = centre
+        return c
+
+    def remove_point(self):
+        """Drop the suspect point if there is one, else the last; re-solve from the rest."""
+        if not self._pairs:
+            return None
+        chk = getattr(self, "_check", None)
+        k = chk.suspect if chk is not None and chk.suspect is not None else len(self._pairs) - 1
+        pairs = self._pairs[:k] + self._pairs[k + 1:]
+        if k < len(self.pick_markers):
+            self.canvas.scene().removeItem(self.pick_markers.pop(k))
+        if not pairs:
+            self._pairs, self._check, self.correction = [], None, None
+            self.remove_button.setEnabled(False)
+            self.status.setText(f"Point {k + 1} removed; no points left. The sliders keep their values.")
+            return None
+        try:
+            c = self._solve_pairs(pairs)
+        except Exception as e:
+            self.status.setText(f"Can't re-solve without point {k + 1}: {e}")
+            return None
+        self._show_correction(c, removed=k)
+        return c
+
+    def _show_correction(self, c, removed=None):
+        pairs, centre = self._pairs, self._centre
         self.correction = c
         self.heading.set_value((c.heading - self._grid_offset()) % 360.0)   # slider shows true bearing
         self.pitch.set_value(c.pitch)
@@ -669,8 +739,16 @@ class FootprintDock(QgsDockWidget):
         if abs(c.heading_change) > LARGE_HEADING_CHANGE_DEG:
             more += (f" Check: this turns the photo {c.heading_change:+.0f}° from its compass heading; "
                      "make sure each photo click matches its map click.")
+        more += check_text(self._check, self._position_sd())
+        for i, mk in enumerate(self.pick_markers):        # the suspect point turns red on the map
+            bad = self._check is not None and self._check.suspect == i
+            mk.setColor(QColor(214, 39, 40) if bad else QColor(44, 160, 44))
+        self.remove_button.setEnabled(bool(pairs))
+        self.remove_button.setText("Remove suspect point" if self._check is not None and self._check.suspect is not None
+                                   else "Remove last point")
+        gone = f"Point {removed + 1} removed. " if removed is not None else ""
         self.status.setText(
-            f"Corrected from {len(pairs)} point(s): heading {self.heading.value():.1f}°, "
+            f"{gone}Corrected from {len(pairs)} point(s): heading {self.heading.value():.1f}°, "
             f"pitch {c.pitch:.1f}°{roll}{moved}; fit within {c.rms_deg:.2f}° (RMS). Save to keep it.{more}")
         return c
 
