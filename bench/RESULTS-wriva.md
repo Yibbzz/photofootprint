@@ -106,3 +106,16 @@ The one wrong answer that passed (15 deg off, 93 % agreeing) used a reference 17
 plugin: at least 80 % of matches agreeing, and a reference within 15 m. Caveat: the distances here are true
 distances. In use only GPS distances are known (about 5-10 m error), so the plugin should use a tighter limit
 (about 10 m by GPS) or require two references that agree.
+
+### Choosing the plugin's rule on GPS distances (same 100 queries, every reference recorded)
+
+| rule (GPS distances only) | kept of 97 | median | within 2 deg | wrong |
+|---|---|---|---|---|
+| one reference, <= 10 m, >= 80 % agree | 27 | 0.83 | 67 % | 1 |
+| two references agree within 2 deg (<= 30 m, >= 50 % agree) | 38 | 0.82 | 79 % | 0 |
+| **two agree, else one <= 10 m with >= 80 % agree** (chosen) | **48** | **1.01** | **73 %** | **0** |
+
+### End to end through the helper (photofootprint/auto/photos.py, bench/wriva_photos_helper_check.py)
+
+40 spring-2023 photos, start heading median 10.1 deg, about 17 s per photo:
+confident 15 (median 0.64 deg, 80 % within 2 deg, 0 wrong), unsure 14 (5 wrong, not applied by default), failed 11.

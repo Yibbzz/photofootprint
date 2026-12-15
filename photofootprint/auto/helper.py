@@ -10,6 +10,8 @@ Request: {"mesh": folder of textured OBJ tiles, "offset": [dx, dy, dz] (optional
 Answer:  {"results": [{"id", "verdict": confident|unsure|failed, "reason", "heading", "pitch", "roll", "x", "y",
                        "moved_m", "rms_deg", "position_sd", "n_matches", "n_inliers", "inlier_share",
                        "seconds"}], "device": "cuda"|"cpu"}
+From earlier photos instead of a mesh: {"references": [photo dicts with trusted "heading", "pitch", "roll"],
+          "photos": [...]} (no "mesh"); the answer has heading/pitch/roll only (see photos.py).
 Progress goes to stderr, one line per step. Windows paths (C:\\..., \\\\wsl$\\Distro\\...) are translated when the
 helper runs under Linux/WSL, so a Windows QGIS can call a helper in WSL.
 
@@ -142,6 +144,8 @@ class Service:
         return self.scenes[key]
 
     def answer(self, req):
+        if "references" in req:
+            return self.answer_photos(req)
         t0 = time.time()
         scene = self.scene(req["mesh"], req.get("offset") or (0, 0, 0))
         if self.matcher is None:
@@ -157,6 +161,39 @@ class Service:
             except Exception as e:
                 r = dict(verdict="failed", reason=f"error: {e}")
             r["id"] = p.get("id")
+            results.append(r)
+            log(f"  {r['verdict']}: {r.get('reason', '')}")
+        return dict(results=results, device=str(self.dev))
+
+    def answer_photos(self, req):
+        """Heading from earlier photos (no mesh): see photos.py."""
+        from .photos import correct_from_photos
+        if self.matcher is None:
+            log("loading matcher")
+            self.matcher = Matcher(self.dev)
+        cache = {}
+
+        def load(p):
+            key = p.get("path")
+            if key not in cache:
+                if len(cache) > 60:
+                    cache.pop(next(iter(cache)))
+                cache[key] = load_photo(to_local_path(key), p["camera"], p.get("distortion"))
+            return cache[key]
+
+        refs = req.get("references") or []
+        photos = req.get("photos") or []
+        log(f"{len(photos)} photos, {len(refs)} earlier photos as references")
+        results = []
+        for i, p in enumerate(photos):
+            log(f"photo {i + 1}/{len(photos)}: {p.get('id')}")
+            t0 = time.time()
+            try:
+                r = correct_from_photos(p, refs, load, self.matcher)
+            except Exception as e:
+                r = dict(verdict="failed", reason=f"error: {e}")
+            r["id"] = p.get("id")
+            r["seconds"] = round(time.time() - t0, 1)
             results.append(r)
             log(f"  {r['verdict']}: {r.get('reason', '')}")
         return dict(results=results, device=str(self.dev))

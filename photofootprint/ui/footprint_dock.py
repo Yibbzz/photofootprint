@@ -398,7 +398,7 @@ class FootprintDock(QgsDockWidget):
         self.pitch.set_value(setup.pitch)
         self._photo = (layer, feat.id(), setup, feat.geometry(), attrs)
         self.save_button.setEnabled(True)
-        self.apply_button.setEnabled(str(attrs.get("heading_source")) in ("corrected_1", "corrected_2", "skyline", "auto_mesh")
+        self.apply_button.setEnabled(str(attrs.get("heading_source")) in ("corrected_1", "corrected_2", "skyline", "auto_mesh", "auto_photos")
                                      and attrs.get("heading_exif") not in (None, "")
                                      and str(attrs.get("heading_exif")) != "NULL")
 

@@ -116,3 +116,51 @@ def test_batch_tool_applies_confident_keeps_unsure_and_failed(scene, tmp_path):
     unsure = [r for r in rows.values() if r["auto_verdict"] == "unsure"][0]
     assert unsure["heading_source"] != "auto_mesh"                       # not applied without the tick
     assert rows["c.jpg"]["auto_verdict"] == "failed" and rows["c.jpg"]["heading_source"] != "auto_mesh"
+
+
+PHOTOS_HELPER = r"""
+import json, sys
+req = json.load(sys.stdin)
+assert "mesh" not in req and req["references"], req
+out = []
+for i, p in enumerate(req["photos"]):
+    print(f"photo {i + 1}/{len(req['photos'])}: {p['id']}", file=sys.stderr, flush=True)
+    if p["heading"] is None:
+        out.append(dict(id=p["id"], verdict="failed", reason="no earlier photo matched"))
+        continue
+    v = "confident" if i == 0 else "unsure"
+    out.append(dict(id=p["id"], verdict=v, reason="test", heading=(p["heading"] + 3.0) % 360, pitch=1.5, roll=0.2,
+                    heading_change=3.0, n_matches=1600, n_inliers=1500, inlier_share=0.94, reference_m=6.0))
+print(json.dumps(dict(device="cpu", results=out, refs=len(req["references"]))))
+"""
+
+
+def test_correct_from_earlier_photos_uses_trusted_photos_as_references(scene, tmp_path):
+    import processing
+    from qgis.core import QgsVectorLayer
+    layer, dem, feats, (x, y) = scene
+    f = tmp_path / "photos_helper.py"
+    f.write_text(PHOTOS_HELPER)
+    cmd = f'"{sys.executable}" "{f}"' if sys.platform == "win32" else f"{sys.executable} {f}"
+    with pytest.raises(Exception, match="trusted heading"):
+        processing.run("photofootprint:autocorrectphotos", {"PHOTOS": layer, "COMMAND": cmd, "APPLY": True,
+                                                             "UNSURE": False, "OUTPUT": str(tmp_path / "none.gpkg")})
+    ref = feats["a.jpg"]
+    layer.startEditing()
+    layer.changeAttributeValue(ref.id(), layer.fields().indexOf("heading_source"), "corrected_2")
+    assert layer.commitChanges()
+    out = str(tmp_path / "p2p.gpkg")
+    res = processing.run("photofootprint:autocorrectphotos", {"PHOTOS": layer, "COMMAND": cmd, "APPLY": True,
+                                                               "UNSURE": False, "OUTPUT": out})
+    rows = {r["path"].replace("\\", "/").split("/")[-1]: r for r in QgsVectorLayer(out, "o", "ogr").getFeatures()}
+    assert rows["a.jpg"]["auto_verdict"] == "skipped" and rows["a.jpg"]["heading_source"] == "corrected_2"
+    conf = [k for k, r in rows.items() if r["auto_verdict"] == "confident"]
+    assert res["CONFIDENT"] == 1 and res["APPLIED"] == 1 and len(conf) == 1
+    c, before = rows[conf[0]], feats[conf[0]]
+    assert c["heading_source"] == "auto_photos" and c["heading_sd"] == pytest.approx(1.5)
+    assert abs((c["heading"] - before["heading"] - 3.0 + 180) % 360 - 180) < 0.01
+    assert c["auto_reference_m"] == pytest.approx(6.0)
+    assert c.geometry().asPoint().x() == pytest.approx(before.geometry().asPoint().x())     # position unchanged
+    for k, r in rows.items():
+        if r["auto_verdict"] in ("unsure", "failed"):
+            assert r["heading_source"] != "auto_photos"

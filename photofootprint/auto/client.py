@@ -15,6 +15,7 @@ import threading
 from ..camera.correct import Correction
 
 METHOD = "auto_mesh"
+METHOD_PHOTOS = "auto_photos"
 TIMEOUT_S = 900
 
 
@@ -187,15 +188,20 @@ class Session:
             self.p = None
 
 
-def to_correction(result):
-    """A Correction (method auto_mesh) from one helper result, or None when it failed."""
+def request_photos(references, photos):
+    """A request to correct photos from earlier photos (no mesh); references carry trusted heading/pitch/roll."""
+    return dict(references=list(references), photos=list(photos))
+
+
+def to_correction(result, method=METHOD):
+    """A Correction (method auto_mesh, or auto_photos) from one helper result, or None when it failed."""
     if result.get("verdict") not in ("confident", "unsure") or result.get("heading") is None:
         return None
     return Correction(heading=float(result["heading"]) % 360.0, pitch=float(result["pitch"]), roll=float(result["roll"]),
                       n_points=int(result.get("n_inliers", 0)), rms_deg=float(result.get("rms_deg", 0.0)),
                       max_deg=float(result.get("max_deg", 0.0)), solved=tuple(result.get("solved") or ()),
                       heading_change=float(result.get("heading_change", 0.0)), x=result.get("x"), y=result.get("y"),
-                      moved_m=float(result.get("moved_m", 0.0)), position_sd=result.get("position_sd"), method=METHOD)
+                      moved_m=float(result.get("moved_m", 0.0)), position_sd=result.get("position_sd"), method=method)
 
 
 def describe(result):

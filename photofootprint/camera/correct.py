@@ -32,7 +32,8 @@ from .model import Pose, pixel_to_ray
 # auto_mesh: automatic matching to a textured mesh, confident verdicts on real photos (egenioussBench):
 # median 0.26 deg, p90 0.63 deg (bench/RESULTS-egenioussBench.md)
 HEADING_SD = {"exif": 14.0, "manual": 5.0, "skyline": 2.0, "sfm": 3.0, "corrected_1": 1.5, "corrected_2": 0.75,
-              "auto_mesh": 0.6}
+              "auto_mesh": 0.6, "auto_photos": 1.5}
+# auto_photos: from earlier photos (WRIVA, autumn references, spring photos): median about 1 deg, p90 about 3 deg
 MIN_SEPARATION_PX = 50.0   # two control points closer than this in the image don't fix roll
 RECOMMENDED_POINTS = 5     # enough to correct position with phone GPS (spike/MAPILLARY-FINDINGS.md)
 CLICK_SD_DEG = 0.3         # 1-sd angular error of a clicked control point (a few pixels, plus the map click)

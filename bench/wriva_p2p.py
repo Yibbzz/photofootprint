@@ -81,8 +81,9 @@ for q in queries:
         R, n_in, n_all = rp
         Rr = rotation(r['heading'], r['pitch'], r['roll']) @ CV                 # reference OpenCV cam -> world
         h, p, rl = to_hpr(Rr @ R @ CV.T)
-        cand_row = dict(h=h, n_in=n_in, share=n_in / max(n_all, 1), ref_dist=float(math.hypot(r['x'] - q['x'], r['y'] - q['y'])),
+        cand_row = dict(gps_dist=float(d[j]), err=abs(wrap(h - q['heading'])), h=h, n_in=n_in, share=n_in / max(n_all, 1), ref_dist=float(math.hypot(r['x'] - q['x'], r['y'] - q['y'])),
                         ref_turn=abs(wrap(r['heading'] - q['heading'])))
+        row.setdefault('refs', []).append(cand_row)
         if best is None or n_in > best['n_in']:
             best = cand_row
     if best:

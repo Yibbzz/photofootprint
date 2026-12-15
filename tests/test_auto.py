@@ -170,3 +170,48 @@ def test_session_keeps_one_helper_for_several_requests_and_restarts_after_a_fail
         assert s.request(req)["pid"] != first["pid"]                    # a fresh helper
     finally:
         s.close()
+
+
+# --- correct from earlier photos (photos.py) ---
+from photofootprint.auto import photos as p2p
+
+
+def _ans(h, n_in=1500, n_all=1600, dist=5.0):
+    return dict(heading=h, pitch=0.0, roll=0.0, n_in=n_in, n_all=n_all, dist=dist)
+
+
+def test_photos_two_references_agree_confident():
+    r = p2p.judge([_ans(100.0, dist=20), _ans(101.0, dist=25)], phone_heading=90.0)
+    assert r["verdict"] == "confident" and abs(r["heading"] - 100.0) < 1e-9 and r["heading_change"] == 10.0
+
+
+def test_photos_two_references_disagree_unsure():
+    assert p2p.judge([_ans(100.0, dist=20), _ans(110.0, dist=25)])["verdict"] == "unsure"
+    r = p2p.judge([_ans(110.0, n_in=1550, dist=20), _ans(100.0, dist=6)])          # disagree, but one is near
+    assert r["verdict"] == "confident" and r["heading"] == 100.0 and r["reference_m"] == 6.0
+
+
+def test_photos_one_reference_needs_near_and_share():
+    assert p2p.judge([_ans(100.0, dist=8)])["verdict"] == "confident"
+    assert p2p.judge([_ans(100.0, dist=17)])["verdict"] == "unsure"                # far
+    assert p2p.judge([_ans(100.0, n_in=1200, n_all=1600, dist=5)])["verdict"] == "unsure"   # 75 % agree
+
+
+def test_photos_weak_answers_fail():
+    assert p2p.judge([_ans(100.0, n_in=600, n_all=1600)])["verdict"] == "failed"
+    assert p2p.judge([])["verdict"] == "failed"
+
+
+def test_photos_pick_references():
+    photo = dict(id=1, x=0, y=0, heading=0.0)
+    refs = [dict(id=1, x=0, y=0, heading=0), dict(id=2, x=5, y=0, heading=50), dict(id=3, x=2, y=0, heading=350),
+            dict(id=4, x=40, y=0, heading=0), dict(id=5, x=3, y=0, heading=90)]
+    assert [r["id"] for _, r in p2p.pick_references(photo, refs)] == [3, 2]
+
+
+def test_photos_rotation_round_trip():
+    import numpy as np
+    from photofootprint.camera.model import rotation
+    R = rotation(123.0, -4.0, 2.5)
+    h, p, r = p2p.to_hpr(R)
+    assert abs(h - 123.0) < 1e-6 and abs(p + 4.0) < 1e-6 and abs(r - 2.5) < 1e-6
