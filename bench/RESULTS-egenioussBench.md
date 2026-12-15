@@ -52,6 +52,24 @@ error, which the query inherits. Position from two reference rays did not work: 
 nearly parallel (median 0.7 deg apart). Next: triangulate 3D points from two references with known poses and
 solve the query by PnP (the standard structure-from-motion localisation, e.g. hloc).
 
+## Photo-to-photo with position: triangulate from two references + PnP (bench/egen_p2p2.py), 40 queries
+
+Reference pair: r1 within 3-30 m of the query's phone position, r2 2-15 m from r1, similar headings. Anchor
+poses perturbed independently per reference (heading sd; pitch/roll half; horizontal position sd).
+Phone start: heading 9.6 deg, position 5.4 m (median).
+
+| anchor error | solved | heading med / p90 | position med / p90 | within 1 m & 2 deg |
+|---|---|---|---|---|
+| perfect | 40/40 | 0.01 / 0.1 deg | 0.04 / 0.1 m | 100 % |
+| 0.5 deg / 0.5 m | 40/40 | 0.59 / 1.6 | 1.6 / 3.2 | 32 % |
+| 1 deg / 1 m | 40/40 | 0.83 / 5.2 | 2.8 / 8.5 | 15 % |
+| 2 deg / 2 m | 38/40 | 1.6 / 7.4 | 4.5 / 18 | 12 % |
+
+The method itself is exact (perfect anchors: 4 cm), but anchor errors are amplified about 3x in position by the
+short reference baseline (2-15 m). Heading inherits roughly the anchor error. Anchors must be good (about 0.5 deg
+/ 0.5 m, e.g. from a textured mesh, not quick hand clicks) and the position should be checked against the GPS
+prior; using more and wider-spaced references (a joint adjustment) should reduce the amplification.
+
 Conclusions
 - Automatic control points work on real photos when the reference has wall texture (oblique-imagery mesh).
 - Untextured LiDAR, and LiDAR with an orthophoto draped on it, do not: street photos are mostly walls, which
