@@ -29,3 +29,23 @@ Esri's Oriented Imagery handling of pose error and depth/occlusion in detail; Pi
 Mapillary for Organizations today; academic single-image camera pose from DSM/skyline (existing methods and their
 accuracies, for the harness); actual willingness to pay among surveyors and LVIA consultants (needs conversations,
 which are the user's decision).
+
+
+## Verified check, 2026-12-15 (official pages read; gaps stated)
+
+| Product | What it does with photos | Pose correction of existing photos? | Fit vs PhotoFootprint |
+|---|---|---|---|
+| Mapillary | API image fields include `computed_geometry` ("location after running image processing"), `computed_compass_angle`, `computed_rotation` ("corrected orientation"), `atomic_scale` ("scale of the SfM reconstruction"). OpenSfM (BSD-2) "reconstructing camera poses ... integrates external sensor (e.g. GPS ...) measurements". | Yes, for imagery uploaded to Mapillary (public street-level platform); no API found to submit your own photos and get corrected poses back. No accuracy figures published (help centre returned 403; terms not read). The mapillary/OpenSfM repo is archived, pointing to github.com/OpenSfM/OpenSfM. | Closest application of photo-to-photo correction, but platform-bound; no footprints/uncertainty/GIS workflow. |
+| Esri ArcGIS Oriented Imagery | Camera pose stored in fields (CameraHeading/Pitch/Roll, height); ElevationSource "DEM or a constant value" for ground-to-image; Build Oriented Imagery Footprint tool; Explore Images: "the best image of that location is loaded"; Footprints button shows all images depicting a location. | Not found in the docs read: pose is taken from the fields. (Intro and what's-new pages 404 after Esri's doc move; not exhaustive.) | Overlaps our *base* features (footprints, best-photo lookup). Our difference: correction of poor poses, uncertainty, open/QGIS. |
+| Reconstruct | Standard and 360 photos/video and drone data -> 3D model; "determines your camera's position and orientation for each image"; footage "automatically organized against the reality map floor plan or models". 360 labelled indoors, drone outdoors, phone "on-demand captures". Pricing not public. | Within its own captures/reconstruction; no claim found of registering arbitrary phone photos to an external drone model or BIM. | Construction-focused competitor; closest commercially for site work. Worth watching. |
+| Sturfee | VPS: "extract visual fingerprints from the user's ground camera and match against our fingerprint map"; built on satellite imagery; ~15 cities (US, Tokyo, Seoul, Shanghai, Dubai); outdoors. | Live camera only; no existing-photo workflow stated. Site footer "© 2024", SDK "Coming Soon": activity in 2025-26 unconfirmed. | Not a competitor for photo archives. |
+
+Sources: mapillary.com/developer/api-documentation; github.com/mapillary/OpenSfM; reconstructinc.com (home,
+product/photogrammetry-reality-mapping, pricing); sturfee.com (home, vps, digital-twin);
+pro.arcgis.com/en/pro-app/3.6/help/data/imagery/oriented-imagery-dataset.htm and oriented-imagery-layer.htm.
+
+Reading: the building blocks are productised (Mapillary SfM, photogrammetry suites, live-AR VPS, Esri footprints
+and best-image lookup), but no product found that corrects *existing ad-hoc photos* against a user-supplied
+reference (drone mesh, city mesh, earlier photos), reports uncertainty, refuses unsure corrections, and works in
+open GIS. Esri already covers footprints + "best image of this location" for well-posed imagery, so pose
+correction and honesty about uncertainty are the differentiators, not footprints alone.
