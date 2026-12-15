@@ -147,3 +147,22 @@ Same 40 queries and code; images undistorted with the reference calibration befo
 | strict (>= 200, share >= 60 %, second pair within 1.5 m) | 14 kept, 0.45 m (max 2.4), heading 0.87, 1 wrong | **14 kept, 0.36 m (max 2.0), heading 0.34, 0 wrong** |
 
 The heading-only photo-to-photo results above also ignored distortion, so they are likely pessimistic.
+
+### Depth from the elevation model instead of a second photo (DEPTH=dsm)
+
+One earlier photo per try: its pixels are ray-cast into `A01/dsm.tif` (0.5 m, built from our drone mesh), then
+PnP as before. Two single references are tried per photo. Images undistorted. Caveat: this DSM sat 1.27 m too
+high against the camera heights (median camera-to-DSM 0.23 m). The run lowers it by 1.27 m, assuming a 1.5 m
+camera height. Its plan offset (the drone mesh aligned to about 0.8 m) is not corrected, so real LiDAR may do
+better. About 14 s per photo (25-50 s for the pair method). 37 of 40 answered.
+
+Rule for both: the two best tries give positions within X m, at most 15 m from GPS, >= 200 agreeing.
+
+| depth source | agree within | kept of 40 | position median | worst | heading median | wrong (> 3 m or > 5 deg) |
+|---|---|---|---|---|---|---|
+| second photo (triangulated) | 0.5 m | 16 | 0.32 m | 2.6 m | 0.51 | 0 |
+| second photo (triangulated) | 1.5 m | 22 | 0.38 m | 9.3 m | 0.63 | 2 |
+| **elevation model** | **1.5 m** | **23** | **0.79 m** | **2.0 m** | **1.24** | **0** |
+
+The elevation model keeps more photos with a tighter worst case. Its median is worse, probably because of our
+DSM's own offset. The two are complementary: when both agree the answer is very likely right.

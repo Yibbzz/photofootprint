@@ -18,6 +18,8 @@ from photofootprint.auto.photos import to_hpr
 
 A, N, out = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 UNDIST = os.environ.get("UNDIST", "0") == "1"
+DSM_DZ = float(os.environ.get('DSM_DZ', '0'))   # vertical shift applied to elevation-model points
+DEPTH = os.environ.get("DEPTH", "pair")      # pair: triangulate two references; dsm: ray-cast one into dsm.tif
 rng = np.random.default_rng(5)
 dev = torch.device('cuda')
 from romatch import roma_outdoor
@@ -93,6 +95,27 @@ def depth_map(a, b):
     return D, int(ok.sum())
 
 
+_dsm = None
+
+
+def dsm_depth(a):
+    """3D point (local frame) per A pixel on a 2-px grid, by casting A's rays into the elevation model."""
+    global _dsm
+    from photofootprint.camera.model import PinholeCamera, Pose
+    from photofootprint.terrain.dem import Dem
+    from bench.render import render
+    if _dsm is None:
+        _dsm = Dem(f'{A}/dsm.tif')
+    k = K(a)
+    cam = PinholeCamera(W // 2, H // 2, k[0, 0] / 2, k[0, 2] / 2, k[1, 2] / 2)
+    win = _dsm.window(a['x'], a['y'], 120.0)
+    hit = render(win, cam, Pose(a['x'], a['y'], a['z'] - DSM_DZ, a['heading'], a['pitch'], a['roll']), max_range=120.0).hit
+    ok = np.isfinite(hit[..., 0]) & (np.hypot(hit[..., 0] - a['x'], hit[..., 1] - a['y']) > 2.0)
+    D = np.full(hit.shape, np.nan)
+    D[ok] = hit[ok] - O + [0, 0, DSM_DZ]
+    return D, int(ok.sum())
+
+
 def locate(q, a, D):
     w, c = warp(q, a)
     m, cert = roma.sample(w, c, num=3000)
@@ -124,11 +147,14 @@ for q in qs:
                start_h=abs(wrap(h0 - q['heading'])), n_cand=len(cand), tries=[])
     pairs = [(i, j) for i in cand for j in cand if i != j
              and 1.5 <= math.hypot(*(RP[i] - RP[j])) <= 20 and abs(wrap(refs[i]['heading'] - refs[j]['heading'])) < 50]
+    if DEPTH == 'dsm':                        # one reference each, depth from the elevation model
+        pairs = [(i, None) for i in cand]
     for i, j in pairs[:2]:
-        a, b = refs[i], refs[j]
-        D, n_pts = depth_map(a, b)
+        a, b = refs[i], (refs[j] if j is not None else None)
+        D, n_pts = depth_map(a, b) if b is not None else dsm_depth(a)
         res, n3d = locate(q, a, D)
-        t = dict(gps_dist_a=float(d[i]), baseline=float(math.hypot(*(RP[i] - RP[j]))), depth_pts=n_pts, n3d=n3d)
+        t = dict(gps_dist_a=float(d[i]), baseline=float(math.hypot(*(RP[i] - RP[j]))) if j is not None else 0.0,
+                 depth_pts=n_pts, n3d=n3d)
         if res:
             t.update(pos_err=float(math.hypot(res['x'] - q['x'], res['y'] - q['y'])), z_err=float(res['z'] - q['z']),
                      h_err=abs(wrap(res['h'] - q['heading'])), n_in=res['n_in'], share=res['n_in'] / max(res['n3d'], 1),
