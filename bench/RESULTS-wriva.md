@@ -92,3 +92,17 @@ All 7 wrong answers came from references 15-24 m away or with a low agreeing sha
 the nearest earlier photos works where the meshes did not: about half the photos get a heading within about 1 deg,
 and none wrong. Small sample (28); the rule needs a larger run before it goes into the plugin. Position is not
 corrected by this method (see the photo-to-photo position results in RESULTS-egenioussBench.md).
+
+### Larger run: 100 spring-2023 queries (97 with a reference)
+
+| kept when matches agreeing | kept | heading median | within 2 deg | wrong (> 5 deg) |
+|---|---|---|---|---|
+| all answers | 97 | 1.78 | 55 % | 20 |
+| >= 70 % | 52 | 1.20 | 73 % | 1 |
+| >= 80 % | 38 | 0.97 | 76 % | 1 |
+| >= 80 % and reference <= 15 m away | 32 | | 26 within 2 deg | 0 |
+
+The one wrong answer that passed (15 deg off, 93 % agreeing) used a reference 17.6 m away. Proposed rule for the
+plugin: at least 80 % of matches agreeing, and a reference within 15 m. Caveat: the distances here are true
+distances. In use only GPS distances are known (about 5-10 m error), so the plugin should use a tighter limit
+(about 10 m by GPS) or require two references that agree.
