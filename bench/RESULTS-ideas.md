@@ -89,3 +89,20 @@ Signed median error by make (errors within +-45 deg): most makes are within 3 de
 steady **+19.7 deg bias** (3,940 photos). It is not magnetic, which would read about -23 deg here. Samsung photos
 via Mapillary read -3.3 deg, so the Mapillary app already writes true headings. A per-device bias, learned from
 the user's own corrected photos, would remove such an offset outright, not just widen the uncertainty.
+
+## 5. Ground in the photo vs an orthophoto (idea 7; bench/egen_bev.py): does not work here
+
+The photo's ground was warped to a top-down view from the rough pose. Photo rays were cast into the elevation
+model and only those landing on open ground were kept; a first version that warped ground cells into the photo
+filled them with walls and sky from buildings in front. The top-down view was matched with RoMa to the
+orthophoto (pf/ortho.tif, rendered top-down from the city mesh, 0.25 m), then PnP.
+
+| grid | photos | answered | result |
+|---|---|---|---|
+| 40 m at 0.1 m, centred 16 m ahead | 8 | 2 | both tens of metres off |
+| 20 m at 0.05 m, centred 8 m ahead | 20 | 2 | both wrong (40 m, 2.5 km) |
+
+Phone photos taken at eye level along a street see a thin wedge of near ground at a grazing angle, often covered
+by parked cars. That is too little for matching against an aerial view. Same conclusion as for the
+orthophoto-draped elevation model earlier: top-down references do not work for street-level phone photos.
+Dropped.
