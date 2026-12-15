@@ -96,6 +96,97 @@ def run_helper(command, req, on_progress=None, timeout=TIMEOUT_S, cancelled=None
         raise RuntimeError(f"the helper's answer is not JSON: {text[:200]}")
 
 
+class Session:
+    """A helper kept running (--serve): the mesh and the matcher load once, later photos take seconds.
+    One request at a time. If the helper dies or is cancelled, the next request starts a new one."""
+
+    def __init__(self, command):
+        self.command = command
+        self.p = None
+        self.answers = None
+        self.err_tail = []
+        self.on_progress = None
+
+    def _start(self):
+        import queue
+        argv = _argv(self.command)
+        argv = argv + " --serve" if isinstance(argv, str) else argv + ["--serve"]
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  text=True, encoding="utf-8", errors="replace", creationflags=flags, bufsize=1)
+        self.answers = queue.Queue()
+        self.err_tail = []
+        p, answers = self.p, self.answers
+
+        def read_out():
+            for line in p.stdout:
+                if line.strip():
+                    answers.put(line)
+            answers.put(None)                              # the helper ended
+
+        def read_err():
+            for line in p.stderr:
+                line = line.rstrip()
+                if line:
+                    self.err_tail.append(line)
+                    del self.err_tail[:-20]
+                    if self.on_progress:
+                        self.on_progress(line)
+
+        threading.Thread(target=read_out, daemon=True).start()
+        threading.Thread(target=read_err, daemon=True).start()
+
+    def alive(self):
+        return self.p is not None and self.p.poll() is None
+
+    def request(self, req, on_progress=None, timeout=TIMEOUT_S, cancelled=None):
+        import queue
+        if not self.command or not str(self.command).strip():
+            raise RuntimeError("no helper command set: set it in the auto-correct settings")
+        if not self.alive():
+            self._start()
+        self.on_progress = on_progress
+        try:
+            self.p.stdin.write(json.dumps(req) + "\n")
+            self.p.stdin.flush()
+        except OSError:
+            pass   # died: the answer queue says so
+        waited = 0.0
+        while True:
+            try:
+                line = self.answers.get(timeout=0.5)
+                break
+            except queue.Empty:
+                waited += 0.5
+                if (cancelled and cancelled()) or waited > timeout:
+                    self.close()
+                    raise RuntimeError("auto-correct stopped" if waited <= timeout else "the helper took too long")
+        self.on_progress = None
+        if line is None:
+            tail = " | ".join(self.err_tail[-3:]) or "it exited"
+            self.close()
+            raise RuntimeError(f"the helper failed: {tail}")
+        try:
+            ans = json.loads(line)
+        except ValueError:
+            raise RuntimeError(f"the helper's answer is not JSON: {line[:200]}")
+        if "error" in ans and "results" not in ans:
+            raise RuntimeError(f"the helper failed: {ans['error']}")
+        return ans
+
+    def close(self):
+        if self.p is not None:
+            try:
+                self.p.stdin.close()
+            except OSError:
+                pass
+            try:
+                self.p.wait(3)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+            self.p = None
+
+
 def to_correction(result):
     """A Correction (method auto_mesh) from one helper result, or None when it failed."""
     if result.get("verdict") not in ("confident", "unsure") or result.get("heading") is None:

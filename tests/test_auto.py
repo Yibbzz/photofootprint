@@ -72,17 +72,32 @@ def test_windows_paths_are_translated_for_a_helper_in_wsl():
     assert to_local_path("/home/me/mesh") == "/home/me/mesh"
 
 
-FAKE = textwrap.dedent("""
-    import json, sys
-    req = json.load(sys.stdin)
-    print("loading mesh", file=sys.stderr, flush=True)
-    p = req["photos"][0]
-    if p["id"] == "bad":
-        sys.exit(2)
-    print(json.dumps(dict(device="cpu", results=[dict(id=p["id"], verdict="confident", reason="90 of 100 matches agree",
-          heading=p["heading"] + 3.0, pitch=1.0, roll=0.2, x=p["x"] + 1.5, y=p["y"], moved_m=1.5, rms_deg=0.3,
-          max_deg=0.9, heading_change=3.0, position_sd=1.0, solved=["heading", "pitch", "roll", "x", "y"],
-          n_matches=100, n_inliers=90, inlier_share=0.9, seconds=1.0, pad="x" * 200000)])))
+FAKE_SERVE = textwrap.dedent("""
+    import json, os, sys
+
+    def serve(handle):
+        # the helper's two modes: one request to EOF, or --serve: one request per line
+        if "--serve" not in sys.argv:
+            print(json.dumps(handle(json.load(sys.stdin))))
+            return
+        for line in sys.stdin:
+            if line.strip():
+                print(json.dumps(handle(json.loads(line))), flush=True)
+""")
+
+FAKE = FAKE_SERVE + textwrap.dedent("""
+    def handle(req):
+        print("loading mesh", file=sys.stderr, flush=True)
+        p = req["photos"][0]
+        if p["id"] == "bad":
+            sys.exit(2)
+        return dict(device="cpu", pid=os.getpid(), results=[dict(id=p["id"], verdict="confident",
+             reason="90 of 100 matches agree", heading=p["heading"] + 3.0, pitch=1.0, roll=0.2, x=p["x"] + 1.5,
+             y=p["y"], moved_m=1.5, rms_deg=0.3, max_deg=0.9, heading_change=3.0, position_sd=1.0,
+             solved=["heading", "pitch", "roll", "x", "y"], n_matches=100, n_inliers=90, inlier_share=0.9,
+             seconds=1.0, pad="x" * 200000)])
+
+    serve(handle)
 """)
 
 
@@ -122,3 +137,36 @@ def test_360_photos_are_refused():
     from photofootprint.camera.model import EquirectCamera
     with pytest.raises(ValueError, match="360"):
         client.photo_request("p", "/a.jpg", EquirectCamera(2000, 1000), (0, 0, 0), 0, 0, 0, 5, 14)
+
+
+def test_a_close_rival_direction_makes_an_all_round_search_unsure(monkeypatch):
+    from dataclasses import replace
+    monkeypatch.setattr(gate, "RIVAL_RATIO", 2.0)
+    r = _run(_matches(120, 30, np.random.default_rng(5)))
+    c = r.correction
+    far = replace(c, heading=(c.heading + 120) % 360)
+    near = replace(c, heading=(c.heading + 1) % 360)
+    win, rival = np.arange(100), np.arange(70)
+    close = gate.judge([(0.0, c, win, 150), (120.0, far, rival, 150)])
+    assert close.verdict == "unsure" and "another direction" in close.reason and close.extra["rival_inliers"] == 70
+    clear = gate.judge([(0.0, c, win, 150), (120.0, far, np.arange(40), 150)])
+    assert clear.verdict == "confident"
+    same = gate.judge([(0.0, c, win, 150), (60.0, near, rival, 150)])   # neighbours agreeing support it
+    assert same.verdict == "confident" and same.extra["rival_inliers"] == 0
+    one = gate.judge([(0.0, c, win, 150)])                               # phone compass: no rivalry test
+    assert one.verdict == "confident"
+
+
+def test_session_keeps_one_helper_for_several_requests_and_restarts_after_a_failure(tmp_path):
+    s = client.Session(_fake_command(tmp_path))
+    try:
+        req = client.request("/mesh", [client.photo_request("p1", "/a.jpg", CAM, (1, 2, 3), 10.0, 0, 0, 5.0, 14.0)])
+        first, second = s.request(req), s.request(req)
+        assert first["pid"] == second["pid"] and s.alive()
+        bad = client.request("/mesh", [client.photo_request("bad", "/a.jpg", CAM, (1, 2, 3), 10.0, 0, 0, 5.0, 14.0)])
+        with pytest.raises(RuntimeError, match="helper failed"):
+            s.request(bad)
+        assert not s.alive()
+        assert s.request(req)["pid"] != first["pid"]                    # a fresh helper
+    finally:
+        s.close()

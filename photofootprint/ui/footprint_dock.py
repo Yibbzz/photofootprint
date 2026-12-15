@@ -262,6 +262,7 @@ class FootprintDock(QgsDockWidget):
         buttons.addWidget(self.auto_settings_button)
         self._auto_task = None
         self._auto_msg = ""
+        self._auto_session = None
         self._auto_timer = QTimer(self)
         self._auto_timer.setInterval(500)
         self._auto_timer.timeout.connect(lambda: self.status.setText(f"Auto-correct: {self._auto_msg}"))
@@ -979,13 +980,13 @@ class FootprintDock(QgsDockWidget):
 
         if sync:
             try:
-                ans = auto_client.run_helper(cmd, req, on_progress=progress)
+                ans = self._session(cmd).request(req, on_progress=progress)
             except Exception as e:
                 return self._auto_done(e, None, key)
             return self._auto_done(None, ans, key)
 
         def work(task):
-            return auto_client.run_helper(cmd, req, on_progress=progress, cancelled=task.isCanceled)
+            return self._session(cmd).request(req, on_progress=progress, cancelled=task.isCanceled)
 
         def finished(exception, answer=None):
             self._auto_done(exception, answer, key)
@@ -995,6 +996,14 @@ class FootprintDock(QgsDockWidget):
         self._auto_timer.start()
         QgsApplication.taskManager().addTask(self._auto_task)
         return None
+
+    def _session(self, cmd):
+        """The running helper (kept alive between presses so the mesh and matcher load once)."""
+        if self._auto_session is None or self._auto_session.command != cmd:
+            if self._auto_session is not None:
+                self._auto_session.close()
+            self._auto_session = auto_client.Session(cmd)
+        return self._auto_session
 
     def _auto_done(self, exception, answer, key):
         self._auto_task = None
@@ -1072,6 +1081,9 @@ class FootprintDock(QgsDockWidget):
         if self._auto_task is not None:
             self._auto_task.cancel()
             self._auto_task = None
+        if self._auto_session is not None:
+            self._auto_session.close()
+            self._auto_session = None
         self._toggle_find_tool(False)
         self._reset_correction()
         self._photo_layer_changed(None)

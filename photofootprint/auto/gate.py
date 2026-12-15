@@ -25,6 +25,8 @@ MIN_INLIERS = 12
 MIN_SHARE = 0.5        # share of all matches that must agree for 'confident'
 MAX_TURN_DEG = 45.0    # do no harm: never turn the photo further than this from where the search started
 MAX_MOVE_SD = 4.0      # ... or move it further than this many GPS standard deviations
+RIVAL_DEG = 5.0        # search all round: a direction whose pose differs from the winner's by more than this...
+RIVAL_RATIO = 1.0      # ...must have fewer than winner/RIVAL_RATIO agreeing matches (set from data: see RESULTS)
 MIN_POSITION_SD = 1.0  # m: floor for the reported 1-sd position after an automatic fix (bench p90 1.45 m)
 
 
@@ -107,10 +109,21 @@ def judge(candidates, phone_heading=None):
                else "no consistent pose among the matches")
         return AutoResult("failed", why, n_matches=n_all)
     h0, c, inl, n = max(good, key=lambda g: len(g[2]))
+    # the rival: the strongest other direction whose pose is genuinely different (neighbouring starts often
+    # converge on the same, right pose; those support the winner rather than compete with it)
+    rivals = [len(g[2]) for g in good if g[1] is not c and abs(wrap(g[1].heading - c.heading)) > RIVAL_DEG]
+    rival = max(rivals, default=0)
     if phone_heading is not None:   # report the change from the phone's own heading, not the sweep start
         c = _with_change(c, wrap(c.heading - phone_heading))
-    r = AutoResult("confident", "", c, n, len(inl), h0)
-    if r.inlier_share < MIN_SHARE:
+    r = AutoResult("confident", "", c, n, len(inl), h0,
+                   extra=dict(rival_inliers=rival, n_directions=len(candidates),
+                              directions=[[round(g[0], 1), None if g[1] is None else round(g[1].heading, 2),
+                                           len(g[2]), g[3]] for g in candidates]))
+    if len(candidates) > 1 and rival and len(inl) < RIVAL_RATIO * rival:
+        r.verdict = "unsure"
+        r.reason = (f"searching all round, another direction fits almost as well ({len(inl)} vs {rival} agreeing "
+                    f"matches; needs {RIVAL_RATIO:g}x); check the footprint against the photo before saving")
+    elif r.inlier_share < MIN_SHARE:
         r.verdict = "unsure"
         r.reason = (f"only {r.inlier_share:.1%} of {n} matches agree (needs {MIN_SHARE:.0%}); "
                     "check the footprint against the photo before saving")

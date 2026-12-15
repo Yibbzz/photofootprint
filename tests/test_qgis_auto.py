@@ -6,7 +6,7 @@ import pytest
 
 pytest.importorskip("qgis.core")
 
-from test_auto import FAKE  # noqa: E402
+from test_auto import FAKE, FAKE_SERVE  # noqa: E402
 from test_qgis_lookup import _panel, scene  # noqa: E402,F401  (fixture re-export)
 
 
@@ -59,8 +59,8 @@ def test_photo_without_heading_asks_for_a_search_all_round(scene, tmp_path):
 def test_failed_result_leaves_the_photo_unchanged(scene, tmp_path):
     layer, dem, feats, (x, y) = scene
     dock, canvas = _panel(layer, dem, x, y)
-    failed = ("import json, sys\nreq = json.load(sys.stdin)\nprint(json.dumps(dict(device='cpu', results=[dict("
-              "id=req['photos'][0]['id'], verdict='failed', reason='too few matches with the reference')])))\n")
+    failed = FAKE_SERVE + ("serve(lambda req: dict(device='cpu', results=[dict(id=req['photos'][0]['id'], "
+                           "verdict='failed', reason='too few matches with the reference')]))\n")
     try:
         _settings(dock, tmp_path, failed)
         layer.selectByIds([feats["a.jpg"].id()])

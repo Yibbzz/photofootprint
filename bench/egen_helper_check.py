@@ -16,7 +16,8 @@ cam = dict(width=960, height=1280, focal_px=27.505 * PXMM, cx=12.7008 * PXMM, cy
 DIST = [0.0920696, -0.1442057, 0.00071974, 0.00030026, 0.0911841]
 rows = [r for r in json.load(open(poses_p)) if 'android' in r]
 OFF = float(np.median([wrap(r['android']['heading'] - r['gt']['heading']) for r in rows]))
-pick = [rows[i] for i in np.linspace(0, len(rows) - 1, N).astype(int)]
+SHIFT = int(os.environ.get('SHIFT', '0'))   # pick a different subset (validation)
+pick = [rows[(i + SHIFT) % len(rows)] for i in np.linspace(0, len(rows) - 1, N).astype(int)]
 D = Dem(dsm_p)
 rng = np.random.default_rng(7)
 photos, truth = [], {}
@@ -43,6 +44,7 @@ for a in ans['results']:
     g, h, an = truth[a['id']]
     row = dict(id=a['id'], verdict=a['verdict'], start_h=abs(wrap(h - g['heading'])) if not UNKNOWN else None,
                start_pos=math.hypot(an['x'] - g['x'], an['y'] - g['y']), seconds=a.get('seconds'),
+               n_inliers=a.get('n_inliers'), rival=a.get('rival_inliers'), directions=a.get('directions'),
                share=a.get('inlier_share'))
     if a['verdict'] != 'failed':
         row.update(err_h=abs(wrap(a['heading'] - g['heading'])), err_pos=math.hypot(a['x'] - g['x'], a['y'] - g['y']))

@@ -117,35 +117,68 @@ def correct_photo(req, scene, matcher, rng):
     return out
 
 
+class Service:
+    """Holds the matcher and the meshes between requests (serve mode keeps one alive)."""
+
+    def __init__(self):
+        import numpy as np
+        from osgeo import gdal  # noqa: F401  (import GDAL before torch: their libjpeg builds clash)
+        import torch
+        self.dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.matcher = None
+        self.scenes = {}
+        self.rng = np.random.default_rng(0)
+
+    def scene(self, mesh, offset):
+        from .mesh import MeshScene
+        key = (mesh, tuple(float(v) for v in offset))
+        if key not in self.scenes:
+            log(f"loading mesh ({self.dev})")
+            self.scenes.clear()                      # one mesh in memory at a time
+            s = MeshScene(to_local_path(mesh), key[1], self.dev, log=log)
+            if s.untextured == len(s.tiles):
+                log("warning: the mesh has no textures; automatic matching needs wall textures and will likely fail")
+            self.scenes[key] = s
+        return self.scenes[key]
+
+    def answer(self, req):
+        t0 = time.time()
+        scene = self.scene(req["mesh"], req.get("offset") or (0, 0, 0))
+        if self.matcher is None:
+            log("loading matcher")
+            self.matcher = Matcher(self.dev)
+        log(f"ready in {time.time() - t0:.0f} s")
+        results = []
+        photos = req.get("photos") or []
+        for i, p in enumerate(photos):
+            log(f"photo {i + 1}/{len(photos)}: {p.get('id')}")
+            try:
+                r = correct_photo(p, scene, self.matcher, self.rng)
+            except Exception as e:
+                r = dict(verdict="failed", reason=f"error: {e}")
+            r["id"] = p.get("id")
+            results.append(r)
+            log(f"  {r['verdict']}: {r.get('reason', '')}")
+        return dict(results=results, device=str(self.dev))
+
+
 def main():
-    import numpy as np
-    from osgeo import gdal  # noqa: F401  (import GDAL before torch: their libjpeg builds clash)
-    import torch
-    from .mesh import MeshScene
-    req = json.load(sys.stdin)
-    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    t0 = time.time()
-    log(f"loading mesh ({dev})")
-    scene = MeshScene(to_local_path(req["mesh"]), req.get("offset") or (0, 0, 0), dev, log=log)
-    if scene.untextured == len(scene.tiles):
-        log("warning: the mesh has no textures; automatic matching needs wall textures and will likely fail")
-    log("loading matcher")
-    matcher = Matcher(dev)
-    log(f"ready in {time.time() - t0:.0f} s")
-    rng = np.random.default_rng(0)
-    results = []
-    photos = req.get("photos") or []
-    for i, p in enumerate(photos):
-        log(f"photo {i + 1}/{len(photos)}: {p.get('id')}")
+    """One request from stdin to EOF; or with --serve, one JSON request per line, one answer line each."""
+    service = Service()
+    if "--serve" not in sys.argv[1:]:
+        json.dump(service.answer(json.load(sys.stdin)), sys.stdout)
+        sys.stdout.write("\n")
+        return
+    log("serving")
+    for line in sys.stdin:
+        if not line.strip():
+            continue
         try:
-            r = correct_photo(p, scene, matcher, rng)
+            ans = service.answer(json.loads(line))
         except Exception as e:
-            r = dict(verdict="failed", reason=f"error: {e}")
-        r["id"] = p.get("id")
-        results.append(r)
-        log(f"  {r['verdict']}: {r.get('reason', '')}")
-    json.dump(dict(results=results, device=str(dev)), sys.stdout)
-    sys.stdout.write("\n")
+            ans = dict(error=str(e))
+        sys.stdout.write(json.dumps(ans) + "\n")
+        sys.stdout.flush()
 
 
 if __name__ == "__main__":
