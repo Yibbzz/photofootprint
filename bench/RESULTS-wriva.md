@@ -51,3 +51,25 @@ auto-correct, the reference needs wall texture:
 
 Untested here: adding the 905 ground photos themselves (or some of them) to the reconstruction would texture the
 walls. That is the "earlier photos as reference" case, and the natural next experiment on this site.
+
+## Second try: a mesh from earlier ground photos (2022 sessions), tested on 2023 photos
+
+Reference: 200 ground photos from autumn 2022 (every other one); test: 20 photos from spring 2023 (not in the
+mesh). This is a harder case than real use: different season, leaves out, cars moved.
+- **With free SfM (realistic):** the ground photos did not link to the drone images: COLMAP made separate models
+  of 39 drone and 121 ground images. The ground model was also geometrically wrong: fitted to the photos' *true*
+  positions it was off by a 48 m median, likely from the site's repetitive facades. It was not usable, and no
+  auto-correct test was run on it.
+- **With the surveyed poses fixed (upper bound):** triangulation was consistent (200 photos, 12,052 points,
+  1.5 px). But OpenMVS densified only 46k points (2.4 M for the drone mesh), giving a coarse mesh of 63k faces.
+  The street photos overlap much less than a drone grid.
+
+| mesh | confident | unsure (wrong) | failed |
+|---|---|---|---|
+| drone only (41 images) | 0 | 11 (9) | 0 + 9 |
+| 2022 ground photos, surveyed poses | 0 | 9 (6) | 11 |
+
+The gate held in both cases: nothing wrong was applied. On this site, neither a standard drone flight nor a
+mesh from sparse earlier street photos is a usable reference. Matching photo to photo directly, with no mesh
+(bench/egen_p2p.py, which corrected heading well on egenioussBench), is the more promising use of earlier
+photos. Not yet tested here.
