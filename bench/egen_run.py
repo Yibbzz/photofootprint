@@ -69,6 +69,19 @@ def robust(P, centre, h0, p0, iters=200, tol=1.5):
 
 
 D = Dem(dsm_p)
+TEXTURED = os.environ.get('TEXTURED', '0') == '1'
+if TEXTURED:
+    from bench.meshrender import MeshScene
+    E = os.path.dirname(os.path.dirname(imgdir.rstrip('/')))
+    scene = MeshScene(os.path.join(E, 'meshes'), os.path.join(os.path.dirname(dsm_p), 'meshcache'), dev)
+
+
+def view(win, pose, seed):
+    """(image HxWx3 uint8, hit HxWx3): textured mesh splats or the untextured DSM render."""
+    if TEXTURED:
+        return scene.render(cam, pose)
+    rr = render(win, cam, pose, seed=seed)
+    return np.ascontiguousarray(np.moveaxis(rr.image, 0, -1)), rr.hit
 rows = json.load(open(poses_p))
 rows = [r for r in rows if 'android' in r]
 wrap = lambda x: (x + 180) % 360 - 180
@@ -94,17 +107,16 @@ for k, r in enumerate(pick):
                err_pos_start=math.hypot(an['x'] - g['x'], an['y'] - g['y']), z_err=z - g['z'])
     if overlay and k < 4:
         os.makedirs(overlay, exist_ok=True)
-        tr = render(D.window(g['x'], g['y'], 500), cam, truth, seed=k)
-        im_t = np.moveaxis(tr.image, 0, -1)
+        im_t, _ = view(D.window(g['x'], g['y'], 500), truth, k)
         edges = cv2.Canny(cv2.cvtColor(im_t, cv2.COLOR_RGB2GRAY), 30, 90)
         blend = img.copy(); blend[edges > 0] = (255, 0, 0)
         cv2.imwrite(os.path.join(overlay, f'overlay_{k}.jpg'),
                     cv2.cvtColor(np.hstack([img, im_t, blend]), cv2.COLOR_RGB2BGR))
-    ref = render(win, cam, start, seed=k)
-    ka, kb = match(img, np.ascontiguousarray(np.moveaxis(ref.image, 0, -1)))
+    ref_img, ref_hit = view(win, start, k)
+    ka, kb = match(img, ref_img)
     P = []
     for (u0, v0), (u1, v1) in zip(ka, kb):
-        X = ref.hit[min(int(v1), 639), min(int(u1), 479)]
+        X = ref_hit[min(int(v1), 639), min(int(u1), 479)]
         if np.all(np.isfinite(X)): P.append((u0, v0, *X))
     row.update(n_matches=len(ka), n_ground=len(P))
     if len(P) >= 8:
