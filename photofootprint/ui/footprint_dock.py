@@ -191,6 +191,11 @@ class FootprintDock(QgsDockWidget):
         nav.addWidget(self.prev_button)
         nav.addWidget(self.photo_label, 1)
         nav.addWidget(self.next_button)
+        self.attention_button = QPushButton("Next to check")
+        self.attention_button.setToolTip("Select the next photo (in time order) whose heading is still only the "
+                                         "compass, or that auto-correct left unsure or failed.")
+        self.attention_button.clicked.connect(lambda: self.next_needing_attention())
+        nav.addWidget(self.attention_button)
         self.image = ImageView()
         self.image.setToolTip("Scroll to zoom, drag to pan, click to find that spot on the map.")
         self.image.clicked.connect(self.image_clicked)
@@ -410,25 +415,52 @@ class FootprintDock(QgsDockWidget):
         self._pending_marker = None
         self.schedule_update()
 
-    def step_photo(self, step):
-        """Select the previous/next photo in time order (then photo_id)."""
-        layer = self._watched
-        if layer is None:
-            return
+    def _time_order(self, layer):
         names = layer.fields().names()
-        feats = list(layer.getFeatures())
-        if not feats:
-            return
 
         def key(f):
             dt = f["datetime"] if "datetime" in names else None
             return (str(dt) if dt not in (None, "") and str(dt) != "NULL" else "~",
                     str(f["photo_id"]) if "photo_id" in names else "", f.id())
 
-        order = [f.id() for f in sorted(feats, key=key)]
+        return sorted(layer.getFeatures(), key=key)
+
+    def step_photo(self, step):
+        """Select the previous/next photo in time order (then photo_id)."""
+        layer = self._watched
+        if layer is None:
+            return
+        order = [f.id() for f in self._time_order(layer)]
+        if not order:
+            return
         current = self._photo[1] if self._photo else None
         i = order.index(current) if current in order else -1
         layer.selectByIds([order[(i + step) % len(order)]])
+
+    def next_needing_attention(self):
+        """Select the next photo after the current one (time order) that needs a person; returns its reason."""
+        from ..camera.attention import needs_attention
+        layer = self._watched
+        if layer is None:
+            self.status.setText("Choose a photo layer first.")
+            return None
+        names = layer.fields().names()
+        todo = []
+        for f in self._time_order(layer):
+            reason = needs_attention({n: f[n] for n in names})
+            if reason:
+                todo.append((f.id(), reason))
+        if not todo:
+            self.status.setText("No photo needs attention: every heading is corrected or trusted.")
+            return None
+        ids = [i for i, _ in todo]
+        order = [f.id() for f in self._time_order(layer)]
+        current = self._photo[1] if self._photo else None
+        pos = order.index(current) if current in order else -1
+        nxt = next(((i, r) for i, r in todo if order.index(i) > pos), todo[0])
+        layer.selectByIds([nxt[0]])
+        self.status.setText(f"{len(ids)} photos need attention ({ids.index(nxt[0]) + 1} of {len(ids)}): {nxt[1]}.")
+        return nxt[1]
 
     # ------------------------------------------------------------ footprint
 

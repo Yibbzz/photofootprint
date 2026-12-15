@@ -164,3 +164,23 @@ def test_correct_from_earlier_photos_uses_trusted_photos_as_references(scene, tm
     for k, r in rows.items():
         if r["auto_verdict"] in ("unsure", "failed"):
             assert r["heading_source"] != "auto_photos"
+
+
+def test_next_to_check_skips_trusted_photos(scene):
+    layer, dem, feats, (x, y) = scene
+    names = sorted(feats)
+    layer.startEditing()
+    for n in names[:-1]:                                        # all but the last are trusted
+        layer.changeAttributeValue(feats[n].id(), layer.fields().indexOf("heading_source"), "corrected_2")
+    assert layer.commitChanges()
+    dock, canvas = _panel(layer, dem, x, y)
+    try:
+        reason = dock.next_needing_attention()
+        assert reason and layer.selectedFeatureIds() == [feats[names[-1]].id()]
+        assert "1 photos need attention" in dock.status.text()
+        layer.startEditing()
+        layer.changeAttributeValue(feats[names[-1]].id(), layer.fields().indexOf("heading_source"), "auto_photos")
+        assert layer.commitChanges()
+        assert dock.next_needing_attention() is None and "No photo needs attention" in dock.status.text()
+    finally:
+        dock.cleanup()
