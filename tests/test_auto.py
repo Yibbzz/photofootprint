@@ -215,3 +215,14 @@ def test_photos_rotation_round_trip():
     R = rotation(123.0, -4.0, 2.5)
     h, p, r = p2p.to_hpr(R)
     assert abs(h - 123.0) < 1e-6 and abs(p + 4.0) < 1e-6 and abs(r - 2.5) < 1e-6
+
+
+def test_photos_position_needs_two_agreeing_fixes_and_a_plausible_move():
+    photo = dict(x=0.0, y=0.0, position_sd=5.0)
+    f = lambda x, y, n=300: dict(x=x, y=y, z=0, heading=0, pitch=0, roll=0, n_in=n)
+    assert p2p.judge_position([f(5, 0), f(5.5, 0.5)], photo)["moved"] == pytest.approx(5.0)
+    assert p2p.judge_position([f(5, 0)], photo) is None                     # one fix only
+    assert p2p.judge_position([f(5, 0), f(8, 0)], photo) is None            # disagree by 3 m
+    assert p2p.judge_position([f(30, 0), f(30, 0.2)], photo) is None        # implausible move from GPS
+    assert p2p.judge_position([f(5, 0, 50), f(5, 0, 40)], photo) is None    # too few matches
+    assert p2p.judge_position([f(5, 0), None, f(5.2, 0)], photo) is not None

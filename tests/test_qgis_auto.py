@@ -184,3 +184,46 @@ def test_next_to_check_skips_trusted_photos(scene):
         assert dock.next_needing_attention() is None and "No photo needs attention" in dock.status.text()
     finally:
         dock.cleanup()
+
+
+POSITION_HELPER = r"""
+import json, sys
+req = json.load(sys.stdin)
+assert req.get("dsm") and req["references"][0]["position_trusted"] is True, req
+out = []
+for p in req["photos"]:
+    if p["heading"] is None:
+        out.append(dict(id=p["id"], verdict="failed", reason="no heading"))
+        continue
+    out.append(dict(id=p["id"], verdict="confident", reason="test", heading=(p["heading"] + 2.0) % 360, pitch=0.5,
+                    roll=0.1, heading_change=2.0, x=p["x"] + 3.0, y=p["y"], moved_m=3.0, position_sd=1.0,
+                    solved=["heading", "pitch", "roll", "x", "y"], n_matches=1500, n_inliers=900))
+print(json.dumps(dict(device="cpu", results=out)))
+"""
+
+
+def test_correct_from_earlier_photos_moves_photos_with_an_elevation_model(scene, tmp_path):
+    import processing
+    from qgis.core import QgsVectorLayer
+    layer, dem, feats, (x, y) = scene
+    f = tmp_path / "pos_helper.py"
+    f.write_text(POSITION_HELPER)
+    cmd = f'"{sys.executable}" "{f}"' if sys.platform == "win32" else f"{sys.executable} {f}"
+    ref = feats["a.jpg"]
+    layer.startEditing()
+    layer.changeAttributeValue(ref.id(), layer.fields().indexOf("heading_source"), "corrected_2")
+    layer.changeAttributeValue(ref.id(), layer.fields().indexOf("position_source"), "corrected")
+    assert layer.commitChanges()
+    out = str(tmp_path / "pos.gpkg")
+    res = processing.run("photofootprint:autocorrectphotos", {"PHOTOS": layer, "DEM": dem, "COMMAND": cmd,
+                                                               "APPLY": True, "UNSURE": False, "OUTPUT": out})
+    assert res["MOVED"] >= 1 and res["MOVED"] == res["APPLIED"]
+    rows = {r["path"].replace("\\", "/").split("/")[-1]: r for r in QgsVectorLayer(out, "o", "ogr").getFeatures()}
+    moved = [k for k, r in rows.items() if r["auto_verdict"] == "confident"]
+    for k in moved:
+        r, before = rows[k], feats[k]
+        assert r["position_source"] == "corrected" and r["auto_moved_m"] == pytest.approx(3.0)
+        dx = r.geometry().asPoint().x() - before.geometry().asPoint().x()
+        dy = r.geometry().asPoint().y() - before.geometry().asPoint().y()
+        assert (dx * dx + dy * dy) ** 0.5 == pytest.approx(3.0, abs=0.05)
+        assert abs((r["heading"] - before["heading"] - 2.0 + 180) % 360 - 180) < 0.05

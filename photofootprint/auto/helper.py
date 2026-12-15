@@ -11,7 +11,8 @@ Answer:  {"results": [{"id", "verdict": confident|unsure|failed, "reason", "head
                        "moved_m", "rms_deg", "position_sd", "n_matches", "n_inliers", "inlier_share",
                        "seconds"}], "device": "cuda"|"cpu"}
 From earlier photos instead of a mesh: {"references": [photo dicts with trusted "heading", "pitch", "roll"],
-          "photos": [...]} (no "mesh"); the answer has heading/pitch/roll only (see photos.py).
+          "photos": [...], "dsm": elevation model (optional)} (no "mesh"). Without "dsm" the answer has
+          heading/pitch/roll only; with it (and x, y, z in its CRS, headings on its grid) also position (photos.py).
 Progress goes to stderr, one line per step. Windows paths (C:\\..., \\\\wsl$\\Distro\\...) are translated when the
 helper runs under Linux/WSL, so a Windows QGIS can call a helper in WSL.
 
@@ -183,13 +184,19 @@ class Service:
 
         refs = req.get("references") or []
         photos = req.get("photos") or []
-        log(f"{len(photos)} photos, {len(refs)} earlier photos as references")
+        dem = None
+        if req.get("dsm"):
+            from ..terrain.dem import Dem
+            dem = Dem(to_local_path(req["dsm"]))
+        log(f"{len(photos)} photos, {len(refs)} earlier photos as references"
+            + ("; position from the elevation model" if dem else "; heading only"))
         results = []
         for i, p in enumerate(photos):
             log(f"photo {i + 1}/{len(photos)}: {p.get('id')}")
             t0 = time.time()
             try:
-                r = correct_from_photos(p, refs, load, self.matcher)
+                win = dem.window(float(p["x"]), float(p["y"]), 180.0) if dem is not None else None
+                r = correct_from_photos(p, refs, load, self.matcher, win)
             except Exception as e:
                 r = dict(verdict="failed", reason=f"error: {e}")
             r["id"] = p.get("id")

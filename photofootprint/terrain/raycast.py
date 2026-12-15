@@ -85,3 +85,42 @@ def line_of_sight(win: Window, a, b) -> bool:
     z = sample(win, pts[:, 0], pts[:, 1])
     blocked = z > pts[:, 2] + LOS_TOLERANCE_M
     return not bool(np.any(blocked))            # NaN (no data) never blocks
+
+
+def hit_map(win: Window, origin, directions, max_range: float, chunk: int = 20000):
+    """First surface point for many rays at once: (N, 3), NaN where a ray finds nothing within max_range
+    (horizontal). Marches in half-cell steps, then bisects; used to give photo pixels a 3D point."""
+    o = np.asarray(origin, float)
+    d = np.asarray(directions, float)
+    n = d.shape[0]
+    hit = np.full((n, 3), np.nan)
+    step = 0.5 * win.res
+    horiz = np.hypot(d[:, 0], d[:, 1])
+    tmax = np.minimum(max_range / np.maximum(horiz, 1e-9), 2 * max_range + 100.0)
+    for s in range(0, n, chunk):
+        dd, tm = d[s:s + chunk], tmax[s:s + chunk]
+        m = dd.shape[0]
+        lo = np.zeros(m)
+        hi = np.full(m, np.nan)
+        active = np.ones(m, bool)
+        t = step
+        while active.any() and t <= tm.max() + step:
+            idx = np.nonzero(active)[0]
+            p = o + t * dd[idx]
+            above = p[:, 2] - sample(win, p[:, 0], p[:, 1])
+            got = above <= 0
+            hi[idx[got]] = t
+            lo[idx[got]] = t - step
+            done = got | (t >= tm[idx]) | (np.isnan(above) & (t > 6 * win.res))
+            active[idx[done]] = False
+            t += step
+        ok = np.isfinite(hi)
+        a, b, dk = lo[ok], hi[ok], dd[ok]
+        for _ in range(25):
+            mid = 0.5 * (a + b)
+            p = o + mid[:, None] * dk
+            up = p[:, 2] - sample(win, p[:, 0], p[:, 1]) > 0
+            a = np.where(up, mid, a)
+            b = np.where(up, b, mid)
+        hit[s:s + chunk][ok] = o + b[:, None] * dk
+    return hit

@@ -188,9 +188,12 @@ class Session:
             self.p = None
 
 
-def request_photos(references, photos):
+def request_photos(references, photos, dsm=None):
     """A request to correct photos from earlier photos (no mesh); references carry trusted heading/pitch/roll."""
-    return dict(references=list(references), photos=list(photos))
+    r = dict(references=list(references), photos=list(photos))
+    if dsm:
+        r["dsm"] = dsm
+    return r
 
 
 def to_correction(result, method=METHOD):

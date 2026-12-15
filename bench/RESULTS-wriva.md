@@ -166,3 +166,19 @@ Rule for both: the two best tries give positions within X m, at most 15 m from G
 
 The elevation model keeps more photos with a tighter worst case. Its median is worse, probably because of our
 DSM's own offset. The two are complementary: when both agree the answer is very likely right.
+
+### Validation: position in the plugin's helper, 100 spring-2023 photos (bench/wriva_photos_helper_check.py, POS=1)
+
+The plugin's own code path:
+- elevation-model depth;
+- two references must agree within 1.5 m, at most 15 m from GPS;
+- lens calibration passed;
+- camera heights as the plugin sets them (elevation model + 1.5 m).
+
+Start: heading 9.5 deg median off, GPS 5.9 m median off. About 17 s per photo.
+
+| verdict | photos | heading | position |
+|---|---|---|---|
+| confident | 74 | median 0.99 deg, 76 % within 2 deg, 0 wrong | 68 moved: median **0.61 m** (their GPS 5.7 m), 93 % within 2 m, worst 3.4 m (1 photo worse than its GPS) |
+| unsure | 9 | 4 wrong (not applied) | - |
+| failed | 17 | - | - |
