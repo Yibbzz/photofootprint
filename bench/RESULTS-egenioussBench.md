@@ -77,3 +77,18 @@ Conclusions
   automatic correction must pass a do-no-harm gate (turn <= 45 deg, move <= 4 GPS sd) or be discarded.
 - Next: the heading prior here is too good; test with realistic compass error (add 10-30 deg noise, MULTI=1),
   and tune the gate on these runs.
+
+## The plugin's auto-correct, end to end (2026-12-15)
+
+Same method, run through the plugin's own code: `photofootprint/auto` (helper program in WSL with the GPU,
+called from Windows QGIS).
+
+| Run | Photos | Confident (applied) | Unsure | Failed | Confident accuracy | Wrong confident (>5 deg) | Time |
+|---|---|---|---|---|---|---|---|
+| Helper check, phone compass (bench/egen_helper_check.py) | 20 | 19 | 1 (was right) | 0 | 0.25 deg / 0.56 m median; 95 % within 2 m & 5 deg | 0 | 13 s/photo |
+| Helper check, **no heading** (search all round) | 10 | 10 | 0 | 0 | 0.20 deg / 0.72 m median; 90 % within | **1** | 69 s/photo |
+| Batch tool from Windows QGIS, demo kit (EXIF from the phone pose) | 30 | 23 | 5 | 2 | 0.19 deg / 0.59 m median, max 0.75 deg / 2.1 m | 0 | 400 s for 30 |
+
+Unsure and failed photos were left as the phone recorded them (not applied). With a compass, the gate let no
+wrong correction through in 50 photos. Without a heading, 1 in 10 confident results was wrong, so the
+search-all-round case needs a stricter gate: e.g. require the best direction to clearly beat the second best.

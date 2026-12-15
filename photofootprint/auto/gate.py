@@ -112,7 +112,7 @@ def judge(candidates, phone_heading=None):
     r = AutoResult("confident", "", c, n, len(inl), h0)
     if r.inlier_share < MIN_SHARE:
         r.verdict = "unsure"
-        r.reason = (f"only {r.inlier_share:.0%} of {n} matches agree (needs {MIN_SHARE:.0%}); "
+        r.reason = (f"only {r.inlier_share:.1%} of {n} matches agree (needs {MIN_SHARE:.0%}); "
                     "check the footprint against the photo before saving")
     else:
         r.reason = f"{len(inl)} of {n} matches agree"
