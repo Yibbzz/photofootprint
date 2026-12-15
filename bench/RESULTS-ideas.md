@@ -84,3 +84,8 @@ value for all.
 
 Samsung phones write GPSImgDirectionRef = M (magnetic). The importer used them as true north, a fixed error of
 the local declination (about 23 deg in Wellington). Fixed in 4c3595f (WMM2025).
+
+Signed median error by make (errors within +-45 deg): most makes are within 3 deg of zero, but LG devices show a
+steady **+19.7 deg bias** (3,940 photos). It is not magnetic, which would read about -23 deg here. Samsung photos
+via Mapillary read -3.3 deg, so the Mapillary app already writes true headings. A per-device bias, learned from
+the user's own corrected photos, would remove such an offset outright, not just widen the uncertainty.
