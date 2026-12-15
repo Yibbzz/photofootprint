@@ -59,7 +59,12 @@ exploit weak priors": exactly the untextured-LiDAR + phone-prior case.
   untextured (closer to their LoD2 open problem), so expect harder matching; possible aids: orthophoto draped on
   the DSM for texture, depth/edge matching, skyline.
 - Not covered by them: uncertainty per photo, footprints/coverage, GIS workflow, existing photo archives.
-- egenioussBench's 412 validation images (if the data licence allows) are a ready real test set with cm truth:
+- egenioussBench licence (checked 2026-12-15): data CC BY-NC-SA 4.0 (Zenodo 10.5281/zenodo.17644019, one 676.5 MB
+  .7z, no registration); code GPL-3.0. Fine for research evaluation and reporting results with attribution; not
+  for training a commercial model or shipping derived data in a paid product. Poses in UTM (zone not stated;
+  Braunschweig is 32N), Pix4D camera convention; images 960x1280. Leaderboard by email (egeniouss@ait.ac.at);
+  the stated deadline (Nov 2026) has passed.
+- egenioussBench's 412 validation images (licence allows research use) are a ready real test set with cm truth:
   build a DSM from their mesh and run our pipeline. Could also enter the leaderboard.
 
 ## Sources

@@ -163,3 +163,49 @@ def solve(camera, centre, heading: float, pitch: float, roll: float,
                       float(np.sqrt(np.mean(err ** 2))), float(err.max()), tuple(free),
                       float((p[0] - heading + 180.0) % 360.0 - 180.0),
                       float(c[0]), float(c[1]), float(math.hypot(p[3], p[4])), psd)
+
+
+# A point is suspect when the fit with all points is poor (RMS >= SUSPECT_MIN_DEG) and leaving that one point
+# out improves the RMS of the rest by SUSPECT_FACTOR. bench/RESULTS-round6.md (synthetic, 4-8 points):
+# 8.7 % false alarms on clean sets; catches 62 % of near misses (5-15 m) and 84 % of wrong buildings.
+SUSPECT_MIN_DEG = 0.8
+SUSPECT_FACTOR = 2.0
+MOVE_WARN_SD = 3.0         # warn when the camera moves more than this many GPS sds (round 6: 3 % of clean
+                           # sets, 25 % of near misses, 45 % of wrong buildings)
+
+
+@dataclass(frozen=True)
+class PointCheck:
+    misfit_deg: Tuple[float, ...]   # per point: angle it misses by when solved from all the others
+    suspect: Optional[int]          # index of the point that is probably a wrong match, or None
+    move_warning: bool              # the correction moved the camera further than the GPS makes plausible
+    rest_rms_deg: Tuple[float, ...] = ()   # per point: RMS of the other points' fit without it
+
+
+def check_points(camera, centre, heading: float, pitch: float, roll: float,
+                 pairs: Sequence[Tuple[float, float, float, float, float]],
+                 position_sd: Optional[float] = None, correction: Optional[Correction] = None) -> PointCheck:
+    """Find a wrongly matched point by leaving each out in turn: the set without the wrong point fits
+    much better. (Ranking points by their own leave-one-out miss works badly: a wrong point inflates every
+    other point's miss too.) Needs 4+ points to name a suspect; with fewer, only the move warning is
+    given. bench/RESULTS-round6.md tests it."""
+    pairs = [tuple(p) for p in pairs]
+    n = len(pairs)
+    moved = correction.moved_m if correction is not None else 0.0
+    move_warning = bool(position_sd and moved > MOVE_WARN_SD * position_sd)
+    if n < 4:
+        return PointCheck(tuple(), None, move_warning)
+    if correction is None:
+        correction = solve(camera, centre, heading, pitch, roll, pairs, position_sd=position_sd)
+        move_warning = bool(position_sd and correction.moved_m > MOVE_WARN_SD * position_sd)
+    mis, rest_rms = [], []
+    for k in range(n):
+        rest = pairs[:k] + pairs[k + 1:]
+        c = solve(camera, centre, heading, pitch, roll, rest, position_sd=position_sd)
+        cx, cy = (c.x, c.y) if c.x is not None else (centre[0], centre[1])
+        mis.append(float(angular_errors(camera, (cx, cy, centre[2]), c.heading, c.pitch, c.roll, [pairs[k]])[0]))
+        rest_rms.append(c.rms_deg)
+    k = int(np.argmin(rest_rms))
+    full = correction.rms_deg
+    suspect = k if full >= SUSPECT_MIN_DEG and full >= SUSPECT_FACTOR * max(rest_rms[k], 1e-3) else None
+    return PointCheck(tuple(mis), suspect, move_warning, tuple(rest_rms))

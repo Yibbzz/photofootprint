@@ -1,0 +1,43 @@
+Threshold sweep (all K): false alarm on clean; caught right point on near_miss / swap
+  min 1.0 factor   3:  false alarm 51.1%   near_miss caught 29.3%   swap caught 34.6%
+  min 1.0 factor   4:  false alarm 36.0%   near_miss caught 22.6%   swap caught 25.9%
+  min 1.0 factor   6:  false alarm 17.6%   near_miss caught 14.4%   swap caught 15.4%
+  min 1.5 factor   3:  false alarm 48.6%   near_miss caught 29.0%   swap caught 34.5%
+  min 1.5 factor   4:  false alarm 35.2%   near_miss caught 22.4%   swap caught 25.8%
+  min 1.5 factor   6:  false alarm 17.3%   near_miss caught 14.4%   swap caught 15.4%
+  min 2.0 factor   3:  false alarm 44.5%   near_miss caught 28.4%   swap caught 34.3%
+  min 2.0 factor   4:  false alarm 33.7%   near_miss caught 22.3%   swap caught 25.8%
+  min 2.0 factor   6:  false alarm 17.3%   near_miss caught 14.4%   swap caught 15.4%
+  min 3.0 factor   3:  false alarm 31.1%   near_miss caught 27.4%   swap caught 34.0%
+  min 3.0 factor   4:  false alarm 26.4%   near_miss caught 22.2%   swap caught 25.8%
+  min 3.0 factor   6:  false alarm 15.4%   near_miss caught 14.4%   swap caught 15.4%
+
+Rest-fit rule sweep: full RMS >= MIN deg and >= FACTOR x RMS without the point
+  min 0.3 factor 1.5:  false alarm 57.7%   near_miss caught 74.1%   swap caught 89.3%
+  min 0.3 factor 2.0:  false alarm 32.2%   near_miss caught 66.0%   swap caught 85.7%
+  min 0.3 factor 3.0:  false alarm 14.7%   near_miss caught 52.3%   swap caught 79.1%
+  min 0.5 factor 1.5:  false alarm 35.5%   near_miss caught 72.3%   swap caught 88.8%
+  min 0.5 factor 2.0:  false alarm 19.1%   near_miss caught 64.9%   swap caught 85.4%
+  min 0.5 factor 3.0:  false alarm  7.7%   near_miss caught 51.9%   swap caught 78.9%
+  min 0.8 factor 1.5:  false alarm 13.3%   near_miss caught 67.4%   swap caught 87.1%
+  min 0.8 factor 2.0:  false alarm  8.7%   near_miss caught 61.5%   swap caught 84.1%
+  min 0.8 factor 3.0:  false alarm  3.9%   near_miss caught 50.7%   swap caught 78.4%
+
+By case, share with full-solve camera move > 2 / 3 GPS sd (10 / 15 m):
+  clean     16.6%  2.8%
+  near_miss 42.1% 25.0%
+  swap      60.1% 45.2%
+
+Chosen rule (min 1.5, factor 4.0) by K and case: heading med/p90, pos med/p90
+K=4 clean     n= 283  raw h  0.51/  1.70 p  1.98/  6.13  | checked h  0.65/  2.48 p  2.87/  7.50  flag  37% (old rule   4%)  moved>15m   2%
+K=4 near_miss n= 271  raw h  2.33/ 11.49 p  7.09/ 41.46  | checked h  2.28/ 11.49 p  7.02/ 25.51  caught  17% (old rule  24%)  moved>15m  33%
+K=4 swap      n= 277  raw h  5.59/ 33.72 p 19.53/ 91.65  | checked h  4.81/ 33.96 p 11.90/ 63.86  caught  13% (old rule  23%)  moved>15m  59%
+K=5 clean     n= 283  raw h  0.38/  1.50 p  1.77/  5.85  | checked h  0.51/  2.08 p  2.45/  7.54  flag  39% (old rule   4%)  moved>15m   3%
+K=5 near_miss n= 269  raw h  1.36/  6.33 p  5.02/ 25.63  | checked h  1.20/  7.57 p  5.08/ 20.63  caught  14% (old rule  33%)  moved>15m  26%
+K=5 swap      n= 275  raw h  3.49/ 25.12 p 10.19/ 75.58  | checked h  3.22/ 19.20 p 10.13/ 50.17  caught  14% (old rule  43%)  moved>15m  45%
+K=6 clean     n= 283  raw h  0.34/  1.03 p  1.32/  3.94  | checked h  0.44/  1.52 p  1.67/  6.38  flag  30% (old rule  17%)  moved>15m   3%
+K=6 near_miss n= 273  raw h  1.37/  4.46 p  3.61/ 18.84  | checked h  1.15/  4.08 p  3.05/ 18.43  caught  22% (old rule  42%)  moved>15m  21%
+K=6 swap      n= 277  raw h  3.69/ 19.15 p  9.44/ 77.96  | checked h  2.04/ 15.77 p  4.85/ 49.61  caught  26% (old rule  59%)  moved>15m  44%
+K=8 clean     n= 283  raw h  0.32/  0.91 p  1.11/  3.59  | checked h  0.38/  1.17 p  1.48/  4.51  flag  35% (old rule  32%)  moved>15m   2%
+K=8 near_miss n= 274  raw h  1.00/  3.83 p  2.80/ 17.69  | checked h  0.71/  3.59 p  1.95/ 13.04  caught  36% (old rule  61%)  moved>15m  20%
+K=8 swap      n= 278  raw h  2.17/ 10.44 p  4.55/ 53.32  | checked h  0.79/  7.05 p  2.15/ 35.89  caught  50% (old rule  84%)  moved>15m  32%
