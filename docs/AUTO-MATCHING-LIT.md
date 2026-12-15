@@ -32,6 +32,36 @@ searches; abstracts and READMEs read, most full papers not yet. Licences must be
 - To read next: Loeper 2026 results; egenioussBench (data licence, whether it is UK/usable); MeshVPR local-feature
   findings.
 
+## Read in full (2026-12-15)
+
+**Vultaggio, Fanta-Jende, Schörghuber, Kern, Gerke 2024, "Investigating Visual Localization Using Geospatial
+Meshes" (ISPRS, CC BY 4.0).** Smartphone photos against a textured city mesh from aerial oblique imagery.
+Pipeline: render views along OSM roads; retrieve similar renders (global descriptors); filter by the phone's GNSS;
+match query to render; lift matches to 3D with the rendered depth; PnP + RANSAC; refine by re-rendering.
+Matchers compared: SIFT+LightGlue, XFeat+LG, SuperPoint+LG, eLoFTR, RoMa. Best rows: RoMa 29.14 / 73.44 / 79.08 %
+within (0.5 m, 2°) / (2 m, 5°) / (5 m, 10°), median 0.84 m / 0.93°... (Table 2 columns as printed); eLoFTR
+similar and about 4x faster. SIFT far worse (median ~2 m). About 20-30 % of photos still fail beyond 5 m / 10°.
+
+**egenioussBench (Fanta-Jende, Vultaggio, Kern, Loeper, Gerke 2025, CC BY 4.0 paper).** Braunschweig (DE).
+Reference: airborne-image mesh (7.5 cm GSD) and CityGML LoD2. Queries: smartphone rigidly mounted to an INS;
+ground truth by PPK + SfM bundle adjustment with GCPs (check-point error about 10 cm). 42 test images (ground
+truth withheld, public leaderboard) + 412 sequential validation images with poses. Baselines (SuperPoint
+features): MeshLoc 19.05 / 66.67 / 76.19 %, median 0.97 m, 0.63°; their method 19.05 / 69.05 / 78.57 %, 0.89 m,
+0.56°, 41 s per image. Data and code: github.com/fratopa/egenioussBench, egeniouss.eu (data licence not stated in
+the paper: check). Their stated open problems include "robust cross-domain correspondence between real images
+and texture-less or low-detail geometric models (e.g. LoD2)" and "retrieval and initialisation strategies that
+exploit weak priors": exactly the untextured-LiDAR + phone-prior case.
+
+### What this means for PhotoFootprint
+- Reuse: their pipeline shape (render from the GNSS prior, dense matcher, lift to 3D, robust PnP, re-render
+  refine) is the one our prototype follows; RoMa (MIT) or eLoFTR are the matchers to use, not SIFT.
+- State of the art with a *textured* mesh: about 0.9 m / 0.6° median but 20-25 % failures. UK national LiDAR is
+  untextured (closer to their LoD2 open problem), so expect harder matching; possible aids: orthophoto draped on
+  the DSM for texture, depth/edge matching, skyline.
+- Not covered by them: uncertainty per photo, footprints/coverage, GIS workflow, existing photo archives.
+- egenioussBench's 412 validation images (if the data licence allows) are a ready real test set with cm truth:
+  build a DSM from their mesh and run our pipeline. Could also enter the leaderboard.
+
 ## Sources
 - https://arxiv.org/abs/2304.02009 (OrienterNet); https://huggingface.co/spaces/wangerniu/MapLocNet/blame/main/README.md
 - https://isprs-archives.copernicus.org/articles/XLIX-B4-2026/407/2026/ (Loeper 2026)
