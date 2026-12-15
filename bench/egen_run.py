@@ -76,11 +76,32 @@ if TEXTURED:
     scene = MeshScene(os.path.join(E, 'meshes'), os.path.join(os.path.dirname(dsm_p), 'meshcache'), dev)
 
 
+DRAPED = os.environ.get('DRAPED', '0') == '1'
+if DRAPED:   # aerial-style orthophoto draped over the DSM (bench.egen_ortho)
+    _o = gdal.Open(os.path.join(os.path.dirname(dsm_p), 'ortho.tif'))
+    OGT = _o.GetGeoTransform(); ORTHO = np.dstack([_o.GetRasterBand(b).ReadAsArray() for b in (1, 2, 3)]); _o = None
+
+
 def view(win, pose, seed):
-    """(image HxWx3 uint8, hit HxWx3): textured mesh splats or the untextured DSM render."""
+    """(image HxWx3 uint8, hit HxWx3): textured mesh splats, orthophoto-draped DSM, or the untextured DSM."""
     if TEXTURED:
         return scene.render(cam, pose)
     rr = render(win, cam, pose, seed=seed)
+    if DRAPED:
+        im = np.moveaxis(rr.image, 0, -1).copy()
+        ok = np.all(np.isfinite(rr.hit), axis=2)
+        hx, hy, hz = rr.hit[..., 0][ok], rr.hit[..., 1][ok], rr.hit[..., 2][ok]
+        cf = (hx - OGT[0]) / OGT[1] - 0.5; rf = (hy - OGT[3]) / OGT[5] - 0.5   # bilinear lookup
+        c0 = np.clip(np.floor(cf).astype(int), 0, ORTHO.shape[1] - 2); r0 = np.clip(np.floor(rf).astype(int), 0, ORTHO.shape[0] - 2)
+        fc, fr = np.clip(cf - c0, 0, 1)[:, None], np.clip(rf - r0, 0, 1)[:, None]
+        O = ORTHO.astype(np.float32)
+        col = ((1 - fr) * ((1 - fc) * O[r0, c0] + fc * O[r0, c0 + 1]) + fr * ((1 - fc) * O[r0 + 1, c0] + fc * O[r0 + 1, c0 + 1]))
+        # walls: the DSM top at this point is well above the hit, so the photo from above never saw it
+        top = np.array([v if (v := win.value_at(x, y)) is not None else z for x, y, z in zip(hx, hy, hz)])
+        wall = top > hz + 1.0
+        col[wall] = 128.0
+        im[ok] = col.astype(np.uint8)
+        return im, rr.hit
     return np.ascontiguousarray(np.moveaxis(rr.image, 0, -1)), rr.hit
 rows = json.load(open(poses_p))
 rows = [r for r in rows if 'android' in r]
@@ -124,6 +145,9 @@ for k, r in enumerate(pick):
         if inl is not None and len(inl) >= 8:
             c = correct.solve(cam, start.centre, start.heading, start.pitch, start.roll, P[inl], position_sd=GPS_SD,
                               multistart=MULTI)
+            if abs(wrap(c.heading - start.heading)) > MAX_TURN or c.moved_m > 4 * GPS_SD:   # do no harm
+                c = correct.Correction(start.heading, start.pitch, start.roll, 0, 0.0, 0.0, (), 0.0, start.x, start.y)
+                row['rejected'] = True
             row.update(n_inliers=int(len(inl)), err_heading=abs(wrap(c.heading - g['heading'])),
                        err_pitch=abs(c.pitch - g['pitch']), err_pos=math.hypot(c.x - g['x'], c.y - g['y']),
                        rms=c.rms_deg)
