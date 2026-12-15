@@ -23,6 +23,8 @@ MATCHER = os.environ.get('MATCHER', 'roma')
 GPS_SD = 5.0
 MULTI = os.environ.get('MULTI', '0') == '1'          # search all headings (as for a bad compass) or refine only
 MAX_TURN = float(os.environ.get('MAX_TURN', '45'))   # RANSAC hypotheses further than this from the start are dropped
+HEAD_SD = float(os.environ.get('HEAD_SD', '0'))       # extra compass error added to the start heading (deg, 1 sd)
+SWEEP = [0.0] if os.environ.get('SWEEP', '0') != '1' else [0.0, 60.0, -60.0, 120.0, -120.0, 180.0]
 wrap = lambda x: (x + 180) % 360 - 180
 rng = np.random.default_rng(1)
 dev = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -122,7 +124,8 @@ for k, r in enumerate(pick):
         z = (min(ring) if ring else zg) + 1.5
     except Exception as e:
         f.write(json.dumps(dict(image=r['image'], error=str(e)[:80])) + '\n'); continue
-    start = Pose(an['x'], an['y'], z, (an['heading'] - OFF) % 360, an['pitch'], an['roll'])
+    h_start = (an['heading'] - OFF + rng.normal(0, HEAD_SD)) % 360 if HEAD_SD > 0 else (an['heading'] - OFF) % 360
+    start = Pose(an['x'], an['y'], z, h_start, an['pitch'], an['roll'])
     truth = Pose(g['x'], g['y'], g['z'], g['heading'], g['pitch'], g['roll'])
     row = dict(image=r['image'], err_heading_start=abs(wrap(start.heading - g['heading'])),
                err_pos_start=math.hypot(an['x'] - g['x'], an['y'] - g['y']), z_err=z - g['z'])
@@ -133,24 +136,30 @@ for k, r in enumerate(pick):
         blend = img.copy(); blend[edges > 0] = (255, 0, 0)
         cv2.imwrite(os.path.join(overlay, f'overlay_{k}.jpg'),
                     cv2.cvtColor(np.hstack([img, im_t, blend]), cv2.COLOR_RGB2BGR))
-    ref_img, ref_hit = view(win, start, k)
-    ka, kb = match(img, ref_img)
-    P = []
-    for (u0, v0), (u1, v1) in zip(ka, kb):
-        X = ref_hit[min(int(v1), 639), min(int(u1), 479)]
-        if np.all(np.isfinite(X)): P.append((u0, v0, *X))
-    row.update(n_matches=len(ka), n_ground=len(P))
-    if len(P) >= 8:
-        P = np.array(P); inl = robust(P, start.centre, start.heading, start.pitch)
-        if inl is not None and len(inl) >= 8:
-            c = correct.solve(cam, start.centre, start.heading, start.pitch, start.roll, P[inl], position_sd=GPS_SD,
-                              multistart=MULTI)
-            if abs(wrap(c.heading - start.heading)) > MAX_TURN or c.moved_m > 4 * GPS_SD:   # do no harm
-                c = correct.Correction(start.heading, start.pitch, start.roll, 0, 0.0, 0.0, (), 0.0, start.x, start.y)
-                row['rejected'] = True
-            row.update(n_inliers=int(len(inl)), err_heading=abs(wrap(c.heading - g['heading'])),
-                       err_pitch=abs(c.pitch - g['pitch']), err_pos=math.hypot(c.x - g['x'], c.y - g['y']),
-                       rms=c.rms_deg)
+    best = None   # (inliers, correction, candidate heading, n_matches)
+    for dh in SWEEP:
+        cand = Pose(start.x, start.y, start.z, (start.heading + dh) % 360, start.pitch, start.roll)
+        ref_img, ref_hit = view(win, cand, k)
+        ka, kb = match(img, ref_img)
+        P = []
+        for (u0, v0), (u1, v1) in zip(ka, kb):
+            X = ref_hit[min(int(v1), 639), min(int(u1), 479)]
+            if np.all(np.isfinite(X)): P.append((u0, v0, *X))
+        if len(P) < 8: continue
+        P = np.array(P); inl = robust(P, cand.centre, cand.heading, cand.pitch)
+        if inl is None or len(inl) < 8: continue
+        c = correct.solve(cam, cand.centre, cand.heading, cand.pitch, cand.roll, P[inl], position_sd=GPS_SD,
+                          multistart=MULTI)
+        if abs(wrap(c.heading - cand.heading)) > MAX_TURN or c.moved_m > 4 * GPS_SD: continue   # do no harm
+        if best is None or len(inl) > best[0]:
+            best = (len(inl), c, dh, len(P))
+    if best is None:
+        row.update(rejected=True, err_heading=row['err_heading_start'], err_pos=row['err_pos_start'],
+                   err_pitch=abs(start.pitch - g['pitch']), n_inliers=0)
+    else:
+        n_in, c, dh, n_p = best
+        row.update(n_inliers=int(n_in), inlier_share=n_in / n_p, sweep=dh, err_heading=abs(wrap(c.heading - g['heading'])),
+                   err_pitch=abs(c.pitch - g['pitch']), err_pos=math.hypot(c.x - g['x'], c.y - g['y']), rms=c.rms_deg)
     f.write(json.dumps(row) + '\n'); f.flush()
     print(k, f"{time.time() - t0:.1f}s", row.get('n_inliers'), round(row['err_heading_start'], 1),
           round(row.get('err_heading', -1), 2), flush=True)

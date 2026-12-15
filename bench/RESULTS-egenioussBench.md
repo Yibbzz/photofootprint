@@ -19,6 +19,22 @@ Published baselines on the 42-image test split (different split, retrieval-based
 Not directly comparable (their test split withholds truth, and they start without our phone prior), but it
 shows a phone-prior + RoMa + textured-render pipeline is at least competitive.
 
+## Realistic compass error (textured mesh, 40 photos each)
+
+Extra heading noise added to the start (1 sd). Sweep = render at the start heading and +-60, +-120, 180 deg and
+keep the candidate with most RANSAC inliers. "Wrong" = accepted but outside 2 m & 5 deg (some only just).
+
+| start heading error | method | within 2 m & 5 deg | accepted but wrong | left at phone pose | heading med / p90 |
+|---|---|---|---|---|---|
+| sd 15 (med 11.5, p90 30) | refine from phone | 36 (90 %) | 3 | 1 | 0.23 / 1.3 |
+| sd 45 (med 35, p90 98) | refine from phone | 18 (45 %) | 13 | 9 | 1.2 / 107 |
+| sd 45 | **sweep 6 directions** | **35 (88 %)** | 5 | 0 | **0.34 / 1.1** |
+
+Confidence gate (accept only if inlier share >= 0.5, else keep the phone pose): wrong corrections fall to 0 / 1 /
+1 but well-corrected photos also fall (36 -> 27, 18 -> 16, 35 -> 28). Inlier share of good solves is about 0.7,
+of wrong ones 0.1-0.45. A strict gate is safe; a looser one keeps more good corrections. Sweep costs 6x time
+(about 70 s per photo on a GTX 1660).
+
 Conclusions
 - Automatic control points work on real photos when the reference has wall texture (oblique-imagery mesh).
 - Untextured LiDAR, and LiDAR with an orthophoto draped on it, do not: street photos are mostly walls, which
