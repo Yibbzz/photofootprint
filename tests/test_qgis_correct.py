@@ -167,3 +167,12 @@ def test_point_advice_says_what_each_count_corrects():
     assert 'not where it' in point_advice(1)
     assert '3/5' in point_advice(3) and '2 more' in point_advice(3)
     assert 'position corrected' in point_advice(5) and 'position corrected' in point_advice(7)
+
+
+def test_point_advice_asks_for_near_and_far():
+    from photofootprint.ui.footprint_dock import point_advice
+    assert 'near point' in point_advice(2, [120.0, 150.0])
+    assert 'far point' in point_advice(2, [20.0, 40.0])
+    both = point_advice(5, [20.0, 30.0, 120.0, 140.0, 70.0])
+    assert 'near point' not in both and 'far point' not in both and 'about 1°' in both
+    assert 'typical' not in point_advice(2, [20.0, 120.0])

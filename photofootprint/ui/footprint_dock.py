@@ -87,16 +87,34 @@ class _AngleControl(QWidget):
 LARGE_HEADING_CHANGE_DEG = 45.0
 
 
-def point_advice(n):
+NEAR_M, FAR_M = 50.0, 100.0   # bench/RESULTS-round3-4.md: a mix of near and far points does best
+
+
+def point_advice(n, dists=None):
     """What n control points correct, and what more would add (spike/MAPILLARY-FINDINGS.md: with phone
-    GPS, about 5 points are needed to correct the camera position as well as the direction)."""
+    GPS, about 5 points are needed to correct the camera position as well as the direction).
+    dists: horizontal distance (m) from the camera to each point. Near points (< 50 m) fix where the
+    photo was taken, far points (> 100 m) fix where it points; the synthetic harness (rounds 3-4) found
+    a mix of both does best."""
     if n >= RECOMMENDED_POINTS:
-        return f" Points: {n}/{RECOMMENDED_POINTS}: direction and position corrected."
-    if n == 1:
-        return (f" Points: 1/{RECOMMENDED_POINTS}. One point corrects where the photo points, not where it "
+        text = f" Points: {n}/{RECOMMENDED_POINTS}: direction and position corrected."
+    elif n == 1:
+        text = (f" Points: 1/{RECOMMENDED_POINTS}. One point corrects where the photo points, not where it "
                 "was taken; add more, spread across the photo, to correct the position too.")
-    return (f" Points: {n}/{RECOMMENDED_POINTS}: position partly corrected; "
-            f"{RECOMMENDED_POINTS - n} more, spread across the photo, to finish.")
+    else:
+        text = (f" Points: {n}/{RECOMMENDED_POINTS}: position partly corrected; "
+                f"{RECOMMENDED_POINTS - n} more, spread across the photo, to finish.")
+    if dists:
+        near = sum(d < NEAR_M for d in dists)
+        far = sum(d > FAR_M for d in dists)
+        if near == 0:
+            text += f" Add a near point (under {NEAR_M:.0f} m away): it fixes where the photo was taken."
+        elif far == 0:
+            text += f" Add a far point (over {FAR_M:.0f} m away) if the photo shows one: it fixes the direction."
+        if near and far and n >= 3:
+            typical = "about 1° and 1-1.5 m" if n >= RECOMMENDED_POINTS else "about 1-2° and 2 m"
+            text += f" With near and far points, typical accuracy (simulated photos): {typical}."
+    return text
 
 
 class FootprintDock(QgsDockWidget):
@@ -585,9 +603,9 @@ class FootprintDock(QgsDockWidget):
                 return
             self.find_button.setChecked(False)
             self.status.setText("Click a spot in the photo that you can also find on the map "
-                                "(a corner, post or junction, ideally far away and near the ground). "
-                                "1 point fixes where the photo points; 5, spread across the photo, "
-                                "also fix where it was taken.")
+                                "(a corner, post or junction, near the ground). "
+                                "1 point fixes where the photo points; about 5, spread across the photo, "
+                                "with some near (under 50 m) and some far (over 100 m), also fix where it was taken.")
         else:
             self._pending_px = None
             if self.canvas.mapTool() is self.pick_tool:
@@ -646,7 +664,8 @@ class FootprintDock(QgsDockWidget):
         self.update_footprint()
         roll = f", roll {c.roll:.1f}°" if "roll" in c.solved else ""
         moved = f", camera moved {c.moved_m:.1f} m" if c.position_solved else ""
-        more = point_advice(len(pairs))
+        cx, cy = (c.x, c.y) if c.position_solved else (centre[0], centre[1])
+        more = point_advice(len(pairs), [math.hypot(p[2] - cx, p[3] - cy) for p in pairs])
         if abs(c.heading_change) > LARGE_HEADING_CHANGE_DEG:
             more += (f" Check: this turns the photo {c.heading_change:+.0f}° from its compass heading; "
                      "make sure each photo click matches its map click.")
@@ -765,6 +784,9 @@ class FootprintDock(QgsDockWidget):
             self.status.setText(f"Best skyline fit is {change}, but it is not trusted ({why}). The sliders "
                                 "were not moved: compare the green line with the photo and set them by hand, "
                                 "or use Correct heading.")
+            if abs(r.heading_offset_deg) > 15:
+                self.status.setText(self.status.text() + " The skyline check is most reliable when the compass "
+                                    "is already close; for a large error, matched points work better.")
         return r
 
     # ------------------------------------------------------------ save
