@@ -35,6 +35,23 @@ Confidence gate (accept only if inlier share >= 0.5, else keep the phone pose): 
 of wrong ones 0.1-0.45. A strict gate is safe; a looser one keeps more good corrections. Sweep costs 6x time
 (about 70 s per photo on a GTX 1660).
 
+## Photo-to-photo (no mesh; bench/egen_p2p.py), 40 queries
+
+References: other validation photos with their ground-truth pose, chosen by the query's phone position, excluding
+its 5 sequence neighbours, heading within 60 deg of the (noisy, sd 15) phone heading. RoMa + essential matrix.
+
+| reference distance | heading med / p90 | within 2 deg | phone start (med) |
+|---|---|---|---|
+| 3-10 m | 0.01 / 0.04 deg | 100 % | 9.5 deg |
+| 10-25 m | 0.02 / 0.1 | 100 % | 9.5 |
+| 25-50 m | 0.13 / 0.8 | 92 % | 9.5 |
+
+Caveats: their ground truth was itself made by photogrammetry on these photos, so photo-to-photo rotations agree
+with it unusually well; real references (photos corrected by hand or from a mesh) carry their own 0.5-1 deg
+error, which the query inherits. Position from two reference rays did not work: along a street the rays are
+nearly parallel (median 0.7 deg apart). Next: triangulate 3D points from two references with known poses and
+solve the query by PnP (the standard structure-from-motion localisation, e.g. hloc).
+
 Conclusions
 - Automatic control points work on real photos when the reference has wall texture (oblique-imagery mesh).
 - Untextured LiDAR, and LiDAR with an orthophoto draped on it, do not: street photos are mostly walls, which
