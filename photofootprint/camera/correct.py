@@ -86,10 +86,11 @@ def angular_errors(camera, centre, heading, pitch, roll, pairs) -> np.ndarray:
 
 def solve(camera, centre, heading: float, pitch: float, roll: float,
           pairs: Sequence[Tuple[float, float, float, float, float]], position_sd: Optional[float] = None,
-          iterations: int = 30) -> Correction:
+          iterations: int = 30, multistart: bool = True) -> Correction:
     """pairs: (u, v, x, y, z) per control point. Starts from the current angles (EXIF or slider) and
     position. position_sd (metres, 1 sd): give it to let 2+ points also move the camera horizontally,
-    anchored to where it started."""
+    anchored to where it started. multistart=False starts only from the given heading (for a heading that
+    is already trusted, e.g. from an earlier one-point solve or the skyline check)."""
     pairs = np.asarray(pairs, float).reshape(-1, 5)
     c0 = np.asarray(centre, float)
     n = len(pairs)
@@ -140,7 +141,7 @@ def solve(camera, centre, heading: float, pitch: float, roll: float,
     # a wrong minimum, especially when it may also move the camera. Keep the best fit; prefer the
     # given heading's result when it is as good (within 1 %).
     bearing = math.degrees(math.atan2(*(pairs[:, 2:4].mean(axis=0) - c0[:2]))) % 360.0
-    starts = [heading, bearing] + [(heading + k * 45.0) % 360.0 for k in range(1, 8)]
+    starts = [heading, bearing] + [(heading + k * 45.0) % 360.0 for k in range(1, 8)] if multistart else [heading]
     best = None
     for h0 in starts:
         cand = gauss_newton(np.array([h0, pitch, roll, 0.0, 0.0], float))
