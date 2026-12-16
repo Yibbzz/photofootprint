@@ -279,3 +279,35 @@ Matching was already exhaustive. Looser mapper thresholds (abs_pose inliers 10, 
 min matches 8) grew the biggest model from 50 to 99 photos, but the joins were false. Anchor fit 5-12 m (was
 0.2-1 m), heading p90 150-180 deg, position median 6 m (was 0.6). Some photos were in two models. The default
 thresholds stay. Next idea: better matches (LightGlue) rather than looser acceptance.
+
+### COLMAP + LightGlue (all pairs) and MASt3R-SfM on the same walk: both false (2026-12-16)
+
+Scored with tools/score_models.py: the plugin's own placement against Mapillary's poses. A "camera up spread" (each
+camera's up vector against the model's median up) checks whether a model is sane.
+
+| model | photos in biggest model | up spread median / max | placed with 15 anchors |
+|---|---|---|---|
+| COLMAP default (SIFT, exhaustive) | 50 (5 pieces of 16-50) | 6 / 14 deg | 104 photos: 1.21 deg, 0.66 m |
+| COLMAP + LightGlue (SuperPoint, all 11,175 pairs, default thresholds) | 150 | 16 / 74 deg | 135 photos: 31.7 deg, 45.7 m |
+| MASt3R-SfM (512 px, time window 4 + 6 GPS neighbours) | 150 | 32 / 131 deg | rejected by the up check |
+
+LightGlue's single model is false: it holds a few huge jumps (path length 4,223 model units against a median step
+of 0.15). Likely cause: confident matches between look-alike facades far apart, since every pair was matched.
+MASt3R on a 6 GB GPU at 512 px gave no usable geometry for a 150-photo walk. Next: LightGlue matches kept only
+between photos within 20 or 40 m by GPS. Licence note: SuperPoint weights and MASt3R are non-commercial.
+
+## 12. Placing a block on OpenStreetMap building outlines (bench/sfm_osm.py; egenioussBench, 412 photos)
+
+2D trimmed ICP of facade and roof points (2 m or more above the cameras' ground) to OSM outlines sampled every
+0.2 m (531 buildings, ODbL), after the GPS placement. No anchors, no lidar.
+
+| variant | heading median (p90) | position median (p90) | within 1 m |
+|---|---|---|---|
+| GPS only | 2.54 (2.87) deg | 4.68 (7.54) m | 0 % |
+| OSM, rigid, trim 0.5 | 0.30 (0.63) | 3.85 (5.57) | 0 % |
+| OSM, rigid, trim 0.3 | 0.31 (0.64) | 3.29 (5.02) | 0 % |
+| OSM, with scale, trim 0.5 | 0.33 (0.66) | 2.88 (6.44) | 19 % |
+| OSM, rigid, points 4 m up | 0.32 (0.65) | 3.64 (5.36) | 0 % |
+
+Open outlines fix heading as well as the DSM did (0.30 vs 0.29 deg), but position only by 1-2 m: OSM tracing
+accuracy and non-wall points limit it. Heading can be fixed from open data alone; position still needs anchors.
