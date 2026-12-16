@@ -135,3 +135,12 @@ photo-to-photo or mesh answer, or to choose between rival headings in the all-ro
 Not tested (need installs or more days): monocular metric depth matched to the elevation model (Depth Anything 3,
 licence to verify), multi-view models (MapAnything Apache variant), a session-wide joint adjustment, and
 semantic render-and-compare.
+
+## 6. Per-phone compass offset on a real portrait walk: no steady offset to learn
+
+16 hand-corrected photos from one Samsung phone (95-photo walk, all portrait). The compass error (corrected minus
+recorded) ranged from -110 to +133 deg: median +32, sd 72. Two photos 2 s apart differed by 182 deg. A per-device
+offset cannot be learnt from this. The likely cause: Android works out azimuth from the phone's top edge, which
+points at the sky when the phone is held upright for a portrait photo. Field advice added to the user guide:
+landscape, or tilt the phone slightly down. Photo-to-photo on the same walk: 0 confident, 3 unsure of 79. Only 7
+photos had a reference within 30 m facing within 60 deg, because the walk rarely looked at the same thing twice.

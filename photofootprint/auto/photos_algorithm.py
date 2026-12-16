@@ -71,7 +71,8 @@ class AutoCorrectPhotosAlgorithm(QgsProcessingAlgorithm):
         self.addParameter(QgsProcessingParameterBoolean(
             self.MANUAL, "Also use photos set with the sliders (manual) as references: about 5 deg less exact",
             defaultValue=True))
-        self.addParameter(QgsProcessingParameterBoolean(self.APPLY, "Apply confident corrections", defaultValue=True))
+        self.addParameter(QgsProcessingParameterBoolean(
+            self.APPLY, "Apply confident corrections (leave off to only report, and check first)", defaultValue=False))
         self.addParameter(QgsProcessingParameterBoolean(self.UNSURE, "Also apply unsure corrections",
                                                         defaultValue=False))
         self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT, "Photos corrected from earlier photos",

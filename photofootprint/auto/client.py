@@ -43,6 +43,11 @@ def _argv(command):
     return command if os.name == "nt" else shlex.split(command)   # Windows: CreateProcess parses the string
 
 
+
+def _noise(line):
+    """wsl.exe warns about Windows PATH entries it cannot map; harmless, so not shown."""
+    return line.startswith("wsl: Failed to translate")
+
 def run_helper(command, req, on_progress=None, timeout=TIMEOUT_S, cancelled=None):
     """Runs the helper; returns its answer (dict). on_progress(line) gets each stderr line as it comes.
     cancelled(): optional, polled; returning True stops the helper."""
@@ -59,7 +64,7 @@ def run_helper(command, req, on_progress=None, timeout=TIMEOUT_S, cancelled=None
     def read_err():
         for line in p.stderr:
             line = line.rstrip()
-            if not line:
+            if not line or _noise(line):
                 continue
             err_tail.append(line)
             del err_tail[:-20]
@@ -128,7 +133,7 @@ class Session:
         def read_err():
             for line in p.stderr:
                 line = line.rstrip()
-                if line:
+                if line and not _noise(line):
                     self.err_tail.append(line)
                     del self.err_tail[:-20]
                     if self.on_progress:

@@ -38,6 +38,18 @@ In England, the Environment Agency's free 1 m lidar DSM and DTM are ideal. Many 
 
 **Install:** Plugins → Manage and Install Plugins → Install from ZIP, choosing the `photofootprint-<version>.zip` from the project's [releases page](https://github.com/Yibbzz/photofootprint/releases). Once the plugin is in the QGIS plugin repository, search for *PhotoFootprint* under All instead (tick *Show also experimental plugins* in Settings). The tools then appear in the **Plugins → PhotoFootprint** menu and in the Processing Toolbox under *PhotoFootprint*. In the Toolbox they work in batch mode and in the model builder.
 
+### Taking photos for a site survey
+
+Any geotagged photos work. If you are photographing a site on purpose, these habits make the directions far more reliable and let the automatic corrections work:
+
+- **Hold the phone in landscape, or tilt it slightly down.** Phones work out the compass direction from the top edge of the phone. Held upright for a portrait photo, that edge points at the sky and the recorded direction becomes close to random: on one test walk, portrait photos were off by anything from −110° to +130°, even two seconds apart.
+- **Overlap your photos.** Each photo should share about half its view with the one before. Take a step or two, turn a little, shoot again.
+- **Keep them 5–15 m apart, and walk around the site.** Cover it from several directions: front, corners, sides. Take at least two photos facing roughly the same way from slightly different spots.
+- **Frame fixed things.** Building corners, kerbs, walls and roof lines. Avoid frames full of cars, people or trees.
+- **Use the main (1×) camera** with location turned on. Avoid shooting straight into the sun.
+
+Back at the desk, correct about one photo in four by matching points (5 points where you can), spread around the site and covering each direction. Then run *Correct photos from earlier photos* to correct the rest.
+
 ---
 
 ## 2. Import photos

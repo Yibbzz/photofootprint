@@ -40,6 +40,9 @@ def _fields(spec):
 
 def raster_path(layer) -> str:
     """GDAL-openable path of a QGIS raster layer."""
+    if layer.providerType() != "gdal":
+        raise ValueError(f"'{layer.name()}' is a web map or service layer, not an elevation model: "
+                         "choose a DSM or DTM raster file")
     src = layer.source()
     return src.split("|")[0] if os.path.exists(src.split("|")[0]) else src
 
