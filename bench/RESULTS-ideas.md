@@ -209,3 +209,19 @@ Scored against the ground truth (bench/sfm_score.py, sfm_dsm_fit.py, sfm_icp.py;
 - Next: anchor the block on a few photos located precisely by another method (mesh or photo-to-photo with the DSM,
   or points picked by Claude or a person). Fitting the block to 3-5 such anchors should approach the 0.12 m floor,
   averaged over the anchors' own errors.
+
+### Anchoring the block on a few precisely located photos (bench/sfm_anchor.py, simulated anchors)
+
+k photos spread along the block get their true pose plus noise; the block is fitted to them; all 412 are scored
+(median over 50 trials):
+
+| anchors | anchors good to 0.5 m / 0.5 deg | anchors good to 1 m / 1 deg |
+|---|---|---|
+| 3 | 0.48 m, 0.27 deg | 0.81 m, 0.38 deg |
+| 5 | 0.38 m, 0.25 deg | 0.70 m, 0.46 deg |
+| 12 | 0.30 m, 0.16 deg | 0.51 m, 0.24 deg |
+
+Five anchors from the mesh auto-correct (about 0.5 m) or careful clicks would put all 412 photos at about 0.4 m
+and 0.25 deg, from 5.3 m and 1.6 deg. This is the design for "upload and correct": SfM ties the set together,
+and a handful of anchors from whichever method works on that site (mesh, photo-to-photo, Claude or a person)
+place it. The anchors here are simulated; the next step is to use real auto-correct answers as anchors.
