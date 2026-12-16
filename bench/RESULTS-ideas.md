@@ -327,3 +327,24 @@ Every route to bigger models gave some photos about 170 deg off. The global mapp
 incremental mapper's per-image checks reject. Open question: look-alike false matches (Doppelgangers) or a route
 that passes the same street twice in opposite directions.
 
+### Why bigger models flip: the walk goes out and back (2026-12-16)
+
+The Mapillary walk passes the same street twice in opposite directions: 122 photo pairs within 15 m and 20+ photos
+apart face opposite ways (more than 150 deg); none face the same way. Views from opposite ends share little that
+matches reliably, so any method that forces the two legs together tends to join them wrongly and turns a leg by
+about 180 deg. The incremental mapper refuses those links and stays in 5 correct pieces. Survey advice: walk a
+loop, or shoot along each side; avoid out-and-back.
+
+## 13. Mapillary photos as bridges on a sparse walk (author's 95 portrait photos, Reading)
+
+295 Mapillary perspective photos within 15 m of the walk (33 sequences, 2017-2025), COLMAP exhaustive matching
+(one camera for the author's phone, one per Mapillary photo).
+
+| set | models of 8+ photos containing the author's photos | author's photos joined |
+|---|---|---|
+| author's 95 alone | none | 0 of 95 |
+| + 295 Mapillary bridges | 4 (97, 48, 22, 36 photos) | 10 of 95 |
+
+Bridges help a little: Mapillary's viewpoints rarely overlap the author's closely enough (portrait photos 12.7 m
+apart, many facing facades). Crowd photos are no substitute for an overlapping survey.
+
