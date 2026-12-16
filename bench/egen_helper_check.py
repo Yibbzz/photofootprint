@@ -20,6 +20,9 @@ SHIFT = int(os.environ.get('SHIFT', '0'))   # pick a different subset (validatio
 pick = [rows[(i + SHIFT) % len(rows)] for i in np.linspace(0, len(rows) - 1, N).astype(int)]
 D = Dem(dsm_p)
 rng = np.random.default_rng(7)
+GROSS = float(os.environ.get('GROSS', '0'))          # share of photos given a gross compass error (+-90 or 180)
+SWEEP = os.environ.get('GROSS_SWEEP', '1') == '1'    # let the helper try +-90 and 180 when the compass start fails
+grng = np.random.default_rng(11)
 photos, truth = [], {}
 for r in pick:
     an, g = r['android'], r['gt']
@@ -29,11 +32,14 @@ for r in pick:
     if not ring:
         continue
     h = (an['heading'] - OFF + (rng.normal(0, HEAD_SD) if HEAD_SD else 0.0)) % 360
+    gross = GROSS and grng.random() < GROSS
+    if gross:
+        h = (h + float(grng.choice([90.0, -90.0, 180.0]))) % 360
     photos.append(dict(id=r['image'], path=os.path.join(imgdir, r['image']), camera=cam, distortion=DIST,
                        x=an['x'], y=an['y'], z=min(ring) + 1.5, heading=None if UNKNOWN else h,
                        pitch=an['pitch'], roll=an['roll'], position_sd=5.0,
-                       heading_sd=None if UNKNOWN else max(15.0, HEAD_SD)))
-    truth[r['image']] = (g, h, an)
+                       heading_sd=None if UNKNOWN else max(15.0, HEAD_SD), gross_sweep=SWEEP))
+    truth[r['image']] = (g, h, an, bool(gross))
 req = dict(mesh=mesh, photos=photos)
 p = subprocess.run([sys.executable, '-m', 'photofootprint.auto.helper'], input=json.dumps(req),
                    capture_output=True, text=True)
@@ -41,20 +47,20 @@ sys.stderr.write(p.stderr[-3000:])
 ans = json.loads(p.stdout)
 rep = []
 for a in ans['results']:
-    g, h, an = truth[a['id']]
+    g, h, an, gross = truth[a['id']]
     row = dict(id=a['id'], verdict=a['verdict'], start_h=abs(wrap(h - g['heading'])) if not UNKNOWN else None,
                start_pos=math.hypot(an['x'] - g['x'], an['y'] - g['y']), seconds=a.get('seconds'),
                n_inliers=a.get('n_inliers'), rival=a.get('rival_inliers'), directions=a.get('directions'),
-               share=a.get('inlier_share'))
+               share=a.get('inlier_share'), gross=gross)
     if a['verdict'] != 'failed':
         row.update(err_h=abs(wrap(a['heading'] - g['heading'])), err_pos=math.hypot(a['x'] - g['x'], a['y'] - g['y']))
     rep.append(row)
 json.dump(dict(device=ans.get('device'), rows=rep), open(out, 'w'), indent=1)
-for v in ('confident', 'unsure', 'failed'):
-    rr = [r for r in rep if r['verdict'] == v]
+for v, grp in [(v, g) for g in ('clean', 'gross') for v in ('confident', 'unsure', 'failed')]:
+    rr = [r for r in rep if r['verdict'] == v and r['gross'] == (grp == 'gross')]
     if not rr:
         continue
-    line = f'{v}: {len(rr)}'
+    line = f'{grp} {v}: {len(rr)}'
     if v != 'failed':
         eh = np.array([r['err_h'] for r in rr]); ep = np.array([r['err_pos'] for r in rr])
         good = np.mean((eh < 5) & (ep < 2))

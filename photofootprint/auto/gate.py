@@ -138,6 +138,10 @@ def _with_change(c, change):
     return replace(c, heading_change=change)
 
 
+GROSS_DIRECTIONS = [90.0, -90.0, 180.0]   # phone compasses that are badly wrong cluster here (Mapillary: 36 % of
+                                          # errors over 45 deg lie near +-90 or 180)
+
+
 def sweep_directions(heading_sd):
     """Start headings (offsets) to try: just the phone's for a usable compass, six around for a bad or missing one."""
     if heading_sd is None or not math.isfinite(heading_sd) or heading_sd > 30.0:

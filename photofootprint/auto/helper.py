@@ -101,7 +101,8 @@ def correct_photo(req, scene, matcher, rng):
     known = req.get("heading") is not None
     offsets = gate.sweep_directions(req.get("heading_sd") if known else None)
     cands = []
-    for dh in offsets:
+
+    def try_start(dh):
         start = Pose(x, y, z, (h0 + dh) % 360.0, pitch, roll)
         ref, hit = scene.render(cam, start)
         ka, kb = matcher(img, ref)
@@ -114,7 +115,15 @@ def correct_photo(req, scene, matcher, rng):
         c, inl = gate.robust_solve(cam, start.centre, start.heading, pitch, roll, P, psd, rng=rng)
         cands.append((start.heading, c, inl, len(P)))
         log(f"  start {start.heading:.0f}: {len(P)} matches, {len(inl)} agree")
+
+    for dh in offsets:
+        try_start(dh)
     r = gate.judge(cands, phone_heading=h0 if known else None)
+    # a usable compass that found nothing confident may be one of the common gross errors: try +-90 and 180 too
+    if offsets == [0.0] and r.verdict != "confident" and req.get("gross_sweep", True):
+        for dh in gate.GROSS_DIRECTIONS:
+            try_start(dh)
+        r = gate.judge(cands, phone_heading=h0)
     out = r.to_json()
     out["seconds"] = round(time.time() - t0, 1)
     return out

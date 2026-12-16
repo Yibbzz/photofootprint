@@ -172,3 +172,17 @@ Phone position errors here run mostly along the street, not into buildings. Near
 the photographer stood. On a real portrait walk in Reading, 22 of 95 positions were over something taller than
 2.5 m (buildings or street trees; no building outlines to separate them). Wrong-side-of-the-road and along-street
 errors need evidence from the photo: 5+ points, photo-to-photo with an elevation model, or structure from motion.
+
+## 9. Trying +-90 and 180 deg when the compass start fails (mesh auto-correct): works, now in the helper
+
+When a photo with a usable compass gets no confident answer from its own heading, the helper also starts from
+heading +90, -90 and 180, and judges all four with the existing rival rule (helper.py, gate.GROSS_DIRECTIONS).
+egenioussBench, 40 photos, 22 given a gross compass error (bench/egen_helper_check.py, GROSS=0.5):
+
+| | gross-error photos (22) | clean photos (18) |
+|---|---|---|
+| without the sweep | 0 confident; 11 unsure, all wrong (median 160 deg off); 11 failed | 14 confident, 0 wrong |
+| **with the sweep** | **17 confident, 0 wrong** (0.21 deg, 0.55 m); 5 unsure, all right | 14 confident, 0 wrong (unchanged) |
+
+Cost: only photos that fail the first try run four times (median 41 s per photo in this mix, half of them gross).
+Not yet tested on real phone gross errors.
