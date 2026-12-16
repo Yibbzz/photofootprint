@@ -148,3 +148,37 @@ def test_read_model_rejects_unknown(tmp_path):
         sfm.read_model(str(p))
     with pytest.raises(ValueError):
         sfm.read_model(str(tmp_path))
+
+
+def test_model_is_placed_on_anchor_photos(tmp_path):
+    """A few precisely known photos place the model far better than biased GPS: the shift is removed."""
+    rng = np.random.default_rng(11)
+    poses = _poses(14, rng)
+    _colmap(tmp_path, poses)
+    model = sfm.parse_colmap((tmp_path / "cameras.txt").read_text(), (tmp_path / "images.txt").read_text())
+    # GPS all off by the same 6 m: the GPS fit cannot see it
+    gps = {f"img_{i}.jpg": (e + 6.0, n - 1.0, None) for i, ((e, n, u), _) in enumerate(poses)}
+    placed, _ = sfm.align(model, gps)
+    gps_err = np.median([math.hypot(c.x - poses[i][0][0], c.y - poses[i][0][1]) for i, c in enumerate(placed)])
+    # anchors: 4 photos known to 0.2 m, one wrong by 15 m (left out); 3 trusted headings, one 1 deg off
+    anchors = {}
+    for i in (0, 4, 9, 13):
+        e, n, _ = poses[i][0]
+        anchors[f"img_{i}.jpg"] = (e + rng.normal(0, 0.2), n + rng.normal(0, 0.2))
+    anchors["img_6.jpg"] = (poses[6][0][0] + 15.0, poses[6][0][1])
+    heads = {f"img_{i}.jpg": poses[i][1][0] + (1.0 if i == 9 else 0.0) for i in (0, 4, 9)}
+    placed, fit = sfm.align_to_anchors(model, anchors, heads)
+    assert "IMG_6.JPG" in fit.left_out and fit.used == 4
+    by = {c.name: c for c in placed}
+    perr = [math.hypot(by[f"IMG_{i}.JPG"].x - e, by[f"IMG_{i}.JPG"].y - n) for i, ((e, n, u), _) in enumerate(poses)]
+    herr = [_angle_diff(by[f"IMG_{i}.JPG"].angles()[0], h) for i, (_, (h, p, r)) in enumerate(poses)]
+    assert gps_err > 5.0 and np.median(perr) < 0.5
+    assert max(herr) < 0.6
+
+
+def test_anchors_refused_when_too_few(tmp_path):
+    poses = _poses(8)
+    _colmap(tmp_path, poses)
+    model = sfm.read_model(str(tmp_path))
+    with pytest.raises(ValueError, match="anchor"):
+        sfm.align_to_anchors(model, {"img_0.jpg": (0.0, 0.0), "img_5.jpg": (30.0, 0.0)})

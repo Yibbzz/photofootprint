@@ -243,17 +243,24 @@ def _lines(path):
 
 def read_colmap(folder: str) -> Reconstruction:
     """A COLMAP text model: a folder with cameras.txt and images.txt (File > Export model as text)."""
+    with open(os.path.join(folder, "cameras.txt")) as fc, open(os.path.join(folder, "images.txt")) as fi:
+        return parse_colmap(fc.read(), fi.read())
+
+
+def parse_colmap(cameras_txt: str, images_txt: str) -> Reconstruction:
+    """A COLMAP text model given as the contents of cameras.txt and images.txt."""
     cams = {}
-    for line in _lines(os.path.join(folder, "cameras.txt")):
+    for line in (ln.strip() for ln in cameras_txt.splitlines()):
+        if not line or line.startswith("#"):
+            continue
         parts = line.split()
         cid, model, w, h = parts[0], parts[1].upper(), int(parts[2]), int(parts[3])
         params = [float(v) for v in parts[4:]]
         pano = model in ("SPHERE", "EQUIRECTANGULAR")
         cams[cid] = (w, h, None if pano else params[0], pano)
     out = []
-    with open(os.path.join(folder, "images.txt")) as fh:
-        # two lines per image: the pose line, then its 2D points (which may be an empty line)
-        lines = [ln.strip() for ln in fh if not ln.startswith("#")]
+    # two lines per image: the pose line, then its 2D points (which may be an empty line)
+    lines = [ln.strip() for ln in images_txt.splitlines() if not ln.startswith("#")]
     while lines and not lines[-1]:
         lines.pop()
     for line in lines[0::2]:
@@ -305,6 +312,14 @@ def _turn_to_z(g) -> np.ndarray:
         return np.eye(3) if c > 0 else np.diag([1.0, -1.0, -1.0])
     K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
     return np.eye(3) + K + K @ K * ((1 - c) / s ** 2)
+
+
+def _level(recon: Reconstruction) -> np.ndarray:
+    """Rotation making the cameras' average up direction vertical."""
+    g = np.array([c.matrix[:, 2] for c in recon.cameras]).mean(axis=0)
+    if np.linalg.norm(g) < 0.5:                 # average of unit vectors: short when they disagree
+        raise ValueError("the cameras do not agree on which way is up; is this a 360 or drone model?")
+    return _turn_to_z(g)
 
 
 def _fit_2d(src, dst):
@@ -364,3 +379,70 @@ def align(recon: Reconstruction, gps: Dict[str, Tuple[float, float, Optional[flo
                               matrix=Rz @ Q @ c.matrix))
     left = [c.name for c, k in zip(cams, keep) if not k]
     return placed, Alignment(float(scale), float(turn % 360.0), int(keep.sum()), left, rms, spread)
+
+
+MIN_ANCHORS = 3
+ANCHOR_OUTLIER_M = 2.0       # anchors further than this (or 3x the median) from the fit are left out
+
+
+def align_to_anchors(recon: Reconstruction, anchors: Dict[str, Tuple[float, float]],
+                     headings: Optional[Dict[str, float]] = None):
+    """Place an unreferenced model on photos whose position is already known precisely ('anchors': corrected by
+    clicked points, the mesh auto-correct or a survey), instead of on GPS.
+
+    anchors: match_key(name) -> (x, y) in a projected CRS in metres. headings: match_key(name) -> heading relative
+    to that CRS's grid north, for photos whose heading is trusted; with 3 or more, their median disagreement with
+    the placed model turns it (about the anchors' centre). Returns (placed cameras, Alignment); raises ValueError
+    with fewer than MIN_ANCHORS usable anchors or anchors too close together. z is left in model units times scale
+    (no height reference)."""
+    Q = _level(recon)
+    cams = [c for c in recon.cameras if match_key(c.name) in anchors]
+    if len(cams) < MIN_ANCHORS:
+        raise ValueError(f"only {len(cams)} anchor photos are in the reconstruction (at least {MIN_ANCHORS} needed)")
+    src = np.array([Q @ np.array([c.x, c.y, c.z]) for c in cams])
+    dst = np.array([anchors[match_key(c.name)] for c in cams], float)
+    keep = np.ones(len(cams), bool)
+    for _ in range(3):
+        a, b = _fit_2d(src[keep, :2], dst[keep])
+        res = np.abs(a * (src[:, 0] + 1j * src[:, 1]) + b - (dst[:, 0] + 1j * dst[:, 1]))
+        new = res <= max(OUTLIER_FACTOR * float(np.median(res[keep])), ANCHOR_OUTLIER_M)
+        if new.sum() < MIN_ANCHORS or (new == keep).all():
+            break
+        keep = new
+    a, b = _fit_2d(src[keep, :2], dst[keep])
+    spread = float(np.sqrt(np.mean(np.sum((dst[keep] - dst[keep].mean(axis=0)) ** 2, axis=1))))
+    if spread < MIN_SPREAD_M:
+        raise ValueError(f"the anchor photos are within {spread:.1f} m of each other: too close together to place "
+                         "the model")
+    scale = abs(a)
+    res = np.abs(a * (src[keep, 0] + 1j * src[keep, 1]) + b - (dst[keep, 0] + 1j * dst[keep, 1]))
+    rms = float(np.sqrt(np.mean(res ** 2)))
+    t = -np.angle(a)                                   # model -> map, clockwise radians
+    turn = math.degrees(t)
+    centre = dst[keep].mean(axis=0)
+    dturn = 0.0
+    if headings:
+        votes = []
+        for c in cams:
+            k = match_key(c.name)
+            if k in headings:
+                h = matrix_to_angles(_rz(t) @ Q @ c.matrix)[0]
+                votes.append((headings[k] - h + 180.0) % 360.0 - 180.0)
+        if len(votes) >= MIN_ANCHORS:
+            dturn = float(np.median(votes))
+    ct, st = math.cos(math.radians(-dturn)), math.sin(math.radians(-dturn))
+    placed = []
+    for c in recon.cameras:
+        p = Q @ np.array([c.x, c.y, c.z])
+        w = a * (p[0] + 1j * p[1]) + b
+        x, y = w.real - centre[0], w.imag - centre[1]
+        x, y = centre[0] + ct * x - st * y, centre[1] + st * x + ct * y
+        placed.append(replace(c, x=float(x), y=float(y), z=float(scale * p[2]),
+                              matrix=_rz(t + math.radians(dturn)) @ Q @ c.matrix))
+    left = [c.name for c, k in zip(cams, keep) if not k]
+    return placed, Alignment(float(scale), float((turn + dturn) % 360.0), int(keep.sum()), left, rms, spread)
+
+
+def _rz(t):
+    """Rotation about the vertical by t radians, clockwise seen from above (as headings turn)."""
+    return np.array([[math.cos(t), math.sin(t), 0], [-math.sin(t), math.cos(t), 0], [0, 0, 1.0]])

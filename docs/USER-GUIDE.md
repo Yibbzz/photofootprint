@@ -104,7 +104,15 @@ Photos are matched to the layer **by file name**. Matched photos get the reconst
 
 **How the model is placed on the map.** An OpenSfM model with a `reference_lla` is already placed, because OpenSfM used the GPS itself. Any other model (all COLMAP models) floats in its own space, so the plugin places it from your photos' GPS. It takes "up" to be the average of the cameras' up directions, since photos are held roughly level on average. Then it scales, turns and shifts the model to fit the GPS positions. This needs at least 3 matched photos a few metres apart; a longer walk with more photos gives a better direction. GPS fixes that disagree with the rest are left out, and the log lists them. The log also gives the fit's uncertainty, which goes into `heading_sd` when it is larger than the usual 3°.
 
+**Anchors: placing the model on corrected photos.** Phone GPS is often off by several metres *in the same direction* for a whole walk, and fitting to it cannot remove that. If 3 or more photos in the model already have a corrected position (`position_source` = `corrected` or `surveyed`: from 5 or more clicked points, the mesh auto-correct, or a survey), the model is placed on those instead, and photos with a trusted heading also set its turn. Five or more anchors, spread along the walk, are better. The anchors keep their own pose; the log warns about any that disagree with the rest. Untick *Place on corrected photos* to place from GPS only.
+
 The output is a copy of the photo layer, with a `sfm_note` field saying what happened to each photo.
+
+### Correct a whole photo set in one step
+
+**Processing Toolbox → PhotoFootprint → Correct a photo set (structure from motion)** does all of the above for you: the helper (see the auto-correct tools) runs COLMAP on the layer's photos, and the model is placed on your corrected photos (anchors), or on GPS if there are fewer than 3. Give the helper command and the COLMAP program as the helper sees it.
+
+What to expect: the photos must **overlap** (see *Taking photos for a site survey* in section 1). On a 412-photo test walk, all photos joined one model in about 25 minutes on a GPU; placed on 13 photos corrected by the mesh auto-correct, every photo came out within 0.58 m and 0.34° (median), from 5.3 m and 1.6° for the phones' own GPS and compass. Placed on GPS alone, positions stayed about 4.7 m off, because the phones' GPS shared a common error. A walk where each photo looks somewhere new does not join up: one such 95-photo walk gave a model of only 5 photos.
 
 ---
 

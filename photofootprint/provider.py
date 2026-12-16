@@ -2,6 +2,7 @@ from qgis.core import QgsProcessingProvider
 
 from .auto.algorithm import AutoCorrectAlgorithm
 from .auto.photos_algorithm import AutoCorrectPhotosAlgorithm
+from .auto.sfm_set_algorithm import CorrectPhotoSetAlgorithm
 from .camera.skyline_algorithm import SkylineCheckAlgorithm
 from .footprint.algorithm import GenerateFootprintsAlgorithm
 from .footprint.overlap import FootprintOverlapAlgorithm
@@ -33,3 +34,4 @@ class PhotoFootprintProvider(QgsProcessingProvider):
         self.addAlgorithm(ApplySfmPosesAlgorithm())
         self.addAlgorithm(AutoCorrectAlgorithm())
         self.addAlgorithm(AutoCorrectPhotosAlgorithm())
+        self.addAlgorithm(CorrectPhotoSetAlgorithm())

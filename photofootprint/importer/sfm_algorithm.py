@@ -16,11 +16,17 @@ from . import sfm
 WGS84 = QgsCoordinateReferenceSystem("EPSG:4326")
 GEOREF_POSITION_SD = 3.0     # metres, 1 sd: assumed for a model OpenSfM fitted to GPS itself
 MIN_POSITION_SD = 2.0
+# anchors: photos whose position and heading were corrected precisely. egenioussBench, 412 photos placed on 13
+# mesh auto-correct anchors: 0.58 m and 0.34 deg median (bench/RESULTS-ideas.md section 10)
+ANCHOR_HEADING = ("corrected_1", "corrected_2", "skyline", "auto_mesh")
+ANCHOR_POSITION = ("corrected", "surveyed")
+ANCHORED_HEADING_SD = 0.75
+ANCHORED_POSITION_SD = 0.75
 FIELDS = [("sfm_note", compat.STRING)]
 
 
 class ApplySfmPosesAlgorithm(QgsProcessingAlgorithm):
-    PHOTOS, MODEL, MOVE, OUTPUT = "PHOTOS", "MODEL", "MOVE", "OUTPUT"
+    PHOTOS, MODEL, MOVE, ANCHORS, OUTPUT = "PHOTOS", "MODEL", "MOVE", "ANCHORS", "OUTPUT"
 
     def name(self):
         return "applysfmposes"
@@ -40,6 +46,11 @@ class ApplySfmPosesAlgorithm(QgsProcessingAlgorithm):
                 "held roughly level on average) and the model is scaled, turned and shifted to fit the GPS "
                 "positions. At least 3 matched photos are needed, a few metres apart; more photos and a "
                 "longer walk give a better turn. GPS fixes that disagree with the rest are left out.\n\n"
+                "Anchors: phone GPS is often off by several metres in the same direction for a whole walk, and "
+                "fitting to it cannot remove that. With 'Place on corrected photos', a model with 3 or more photos "
+                "whose position was corrected (clicked points with 5+ points, the mesh auto-correct, a survey: "
+                "position_source 'corrected' or 'surveyed') is placed on those instead; 5 or more, spread along the "
+                "walk, are better. Photos with a trusted heading also set its turn. Anchors keep their own pose.\n\n"
                 "Updated photos get heading_source 'sfm'; the compass value stays in heading_exif. With "
                 "'Also move photos', positions come from the model too (position_source 'sfm').\n\n"
                 "The output is a copy of the photo layer; sfm_note says what happened to each photo.")
@@ -49,13 +60,24 @@ class ApplySfmPosesAlgorithm(QgsProcessingAlgorithm):
 
     def initAlgorithm(self, config=None):
         self.addParameter(QgsProcessingParameterFeatureSource(self.PHOTOS, "Photo layer", [compat.SOURCE_POINT]))
+        self._model_parameter()
+        self.addParameter(QgsProcessingParameterBoolean(self.MOVE, "Also move photos to the reconstructed positions",
+                                                        defaultValue=True))
+        self.addParameter(QgsProcessingParameterBoolean(
+            self.ANCHORS, "Place on corrected photos (anchors) when there are 3 or more", defaultValue=True))
+        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT, "Photos with reconstructed directions",
+                                                            type=compat.SOURCE_POINT))
+
+    def _model_parameter(self):
         self.addParameter(QgsProcessingParameterFile(
             self.MODEL, "Reconstruction (OpenSfM reconstruction.json or COLMAP images.txt)",
             fileFilter="Reconstructions (*.json *.txt);;All files (*.*)"))
-        self.addParameter(QgsProcessingParameterBoolean(self.MOVE, "Also move photos to the reconstructed positions",
-                                                        defaultValue=True))
-        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT, "Photos with reconstructed directions",
-                                                            type=compat.SOURCE_POINT))
+
+    def _reconstruction(self, parameters, context, feedback, feats):
+        try:
+            return sfm.read_model(self.parameterAsFile(parameters, self.MODEL, context))
+        except (OSError, ValueError, KeyError) as e:
+            raise QgsProcessingException(f"Could not read the reconstruction: {e}")
 
     def processAlgorithm(self, parameters, context, feedback):
         source = self.parameterAsSource(parameters, self.PHOTOS, context)
@@ -65,14 +87,11 @@ class ApplySfmPosesAlgorithm(QgsProcessingAlgorithm):
         if not crs.isValid() or crs.isGeographic():
             raise QgsProcessingException("The photo layer must be in a projected CRS in metres.")
         move = self.parameterAsBool(parameters, self.MOVE, context)
-        try:
-            recon = sfm.read_model(self.parameterAsFile(parameters, self.MODEL, context))
-        except (OSError, ValueError, KeyError) as e:
-            raise QgsProcessingException(f"Could not read the reconstruction: {e}")
+        use_anchors = self.parameterAsBool(parameters, self.ANCHORS, context)
+        feats = list(source.getFeatures())
+        recon = self._reconstruction(parameters, context, feedback, feats)
         feedback.pushInfo(f"{recon.source} model with {len(recon.cameras)} photos"
                           f"{', georeferenced' if recon.georeferenced else ''}.")
-
-        feats = list(source.getFeatures())
         by_key = {}
         for f in feats:
             if not f.geometry().isEmpty():
@@ -80,6 +99,18 @@ class ApplySfmPosesAlgorithm(QgsProcessingAlgorithm):
         tctx = context.transformContext()
 
         poses = {}                                  # key -> (x, y, true heading, pitch, roll, heading_sd, pos_sd, cam)
+        anchors, heads, keep = {}, {}, set()
+        if use_anchors and not recon.georeferenced:
+            for k, f in by_key.items():
+                pt = f.geometry().asPoint()
+                h = _num(f["heading"]) if "heading" in f.fields().names() else None
+                trusted = str(f["heading_source"]) in ANCHOR_HEADING if "heading_source" in f.fields().names() else False
+                if trusted and h is not None:
+                    heads[k] = (h + true_north_offset(pt, crs, crs, tctx)) % 360.0     # true -> grid
+                if "position_source" in f.fields().names() and str(f["position_source"]) in ANCHOR_POSITION:
+                    anchors[k] = (pt.x(), pt.y())
+        model_keys = {sfm.match_key(c.name) for c in recon.cameras}
+        n_anc = len(set(anchors) & model_keys)
         if recon.georeferenced:
             to_layer = QgsCoordinateTransform(WGS84, crs, tctx)
             for c in recon.cameras:
@@ -87,7 +118,29 @@ class ApplySfmPosesAlgorithm(QgsProcessingAlgorithm):
                 h, p, r = sfm.matrix_to_angles(sfm.enu_matrix_at(c.matrix, c.x, c.y, recon.reference))
                 pt = to_layer.transform(QgsPointXY(lon, lat))
                 poses[sfm.match_key(c.name)] = (pt.x(), pt.y(), h, p, r, HEADING_SD["sfm"], GEOREF_POSITION_SD, c)
+        elif n_anc >= sfm.MIN_ANCHORS:
+            try:
+                placed, fit = sfm.align_to_anchors(recon, anchors, heads)
+            except ValueError as e:
+                raise QgsProcessingException(f"Could not place the model on the corrected photos: {e}")
+            feedback.pushInfo(f"Placed on {fit.used} corrected photos (anchors): fit {fit.rms_m:.2f} m rms"
+                              f"{'; turn from ' + str(len(set(heads) & model_keys)) + ' trusted headings' if len(set(heads) & model_keys) >= sfm.MIN_ANCHORS else ''}.")
+            if fit.used < 5:
+                feedback.pushWarning("Fewer than 5 anchors: the placement can be a metre or more off at the ends of "
+                                     "the walk. Correct a few more photos, spread along it, for a firmer fit.")
+            if fit.left_out:
+                feedback.pushWarning(f"{len(fit.left_out)} anchors disagreed with the rest and were not used: "
+                                     f"{', '.join(sorted(fit.left_out)[:10])}. Check their corrections.")
+            keep = set(anchors)
+            psd = max(ANCHORED_POSITION_SD, fit.rms_m)
+            for c in placed:
+                h, p, r = c.angles()
+                h = (h - true_north_offset(QgsPointXY(c.x, c.y), crs, crs, tctx)) % 360.0
+                poses[sfm.match_key(c.name)] = (c.x, c.y, h, p, r, ANCHORED_HEADING_SD, psd, c)
         else:
+            if use_anchors and n_anc:
+                feedback.pushWarning(f"Only {n_anc} corrected photos (anchors) in the model; 3 are needed. Placing "
+                                     "from GPS, which may be off by several metres for the whole walk.")
             gps = {k: (f.geometry().asPoint().x(), f.geometry().asPoint().y(), _num(f["z"]))
                    for k, f in by_key.items()}
             try:
@@ -126,6 +179,8 @@ class ApplySfmPosesAlgorithm(QgsProcessingAlgorithm):
                 out["sfm_note"] = "not in the reconstruction"
             elif owner.id() != feat.id():
                 out["sfm_note"] = "another photo in the layer has the same file name: not updated"
+            elif key in keep:
+                out["sfm_note"] = "anchor: kept its corrected pose"
             else:
                 x, y, h, p, r, hsd, psd, cam = pose
                 if "heading_exif" in names and _num(out.get("heading_exif")) is None:

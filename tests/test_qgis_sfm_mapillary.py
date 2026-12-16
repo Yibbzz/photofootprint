@@ -119,3 +119,77 @@ def test_mapillary_import_with_fake_network(qgis_app, tmp_path, monkeypatch):
     assert b["heading_source"] == "exif" and b["heading"] == 120.0
     assert "CC BY-SA" in a["notes"] and "MLY" not in a["notes"]
     assert (tmp_path / "imgs" / "mly_11.jpg").exists()
+
+
+def _model_text(feats, x, y, true_h, offset, shift=(0.0, 0.0)):
+    """COLMAP text of the scene's photos in an arbitrary frame; positions moved by `shift` (metres) first."""
+    Rw = sfm.rodrigues([0.4, -0.9, 1.3])
+    lines = []
+    for i, (name, f) in enumerate(feats.items()):
+        R, c = _shot(f["x"] - x + shift[0], f["y"] - y + shift[1], 1.6, true_h[name] + offset, R_world=Rw, scale=0.25)
+        t = -R @ c
+        w = math.sqrt(1 + np.trace(R)) / 2
+        q = (w, (R[2, 1] - R[1, 2]) / (4 * w), (R[0, 2] - R[2, 0]) / (4 * w), (R[1, 0] - R[0, 1]) / (4 * w))
+        lines += [f"{i + 1} {' '.join(map(str, q))} {t[0]} {t[1]} {t[2]} 1 {name}", ""]
+    return "1 PINHOLE 400 300 300 300 200 150\n", "\n".join(lines) + "\n"
+
+
+def test_model_is_placed_on_anchor_photos(scene, tmp_path):
+    """With 3 corrected photos the model is placed on them, not on GPS, and they keep their own pose."""
+    import processing
+    from qgis.core import QgsPointXY, QgsVectorLayer
+    from photofootprint.geo import true_north_offset
+    layer, dem, feats, (x, y) = scene
+    offset = true_north_offset(QgsPointXY(x, y), layer.crs(), layer.crs(), layer.transformContext())
+    true_h = {"a.jpg": 10.0, "b.jpg": 95.0, "c.jpg": 250.0}
+    cams, imgs = _model_text(feats, x, y, true_h, offset)
+    (tmp_path / "cameras.txt").write_text(cams)
+    (tmp_path / "images.txt").write_text(imgs)
+    layer.startEditing()
+    for name, f in feats.items():
+        layer.changeAttributeValue(f.id(), layer.fields().indexOf("position_source"), "corrected")
+    assert layer.commitChanges()
+    out = str(tmp_path / "anch.gpkg")
+    processing.run("photofootprint:applysfmposes", {"PHOTOS": layer, "MODEL": str(tmp_path / "images.txt"),
+                                                   "MOVE": True, "ANCHORS": True, "OUTPUT": out})
+    rows = {r["path"].split("/")[-1]: r for r in QgsVectorLayer(out, "s", "ogr").getFeatures()}
+    assert all(r["sfm_note"] == "anchor: kept its corrected pose" for r in rows.values())
+    out2 = str(tmp_path / "noanch.gpkg")
+    processing.run("photofootprint:applysfmposes", {"PHOTOS": layer, "MODEL": str(tmp_path / "images.txt"),
+                                                    "MOVE": False, "ANCHORS": False, "OUTPUT": out2})
+    rows = {r["path"].split("/")[-1]: r for r in QgsVectorLayer(out2, "s", "ogr").getFeatures()}
+    for name, h in true_h.items():
+        assert _diff(rows[name]["heading"], h) < 0.1, name
+
+
+SFM_HELPER = r"""
+import json, sys
+req = json.load(sys.stdin)
+assert len(req["sfm"]["photos"]) == 3 and req["sfm"]["colmap"] == "my-colmap", req
+print("finding features in 3 photos", file=sys.stderr, flush=True)
+d = json.load(open(sys.argv[1]))
+print(json.dumps(dict(cameras_txt=d["c"], images_txt=d["i"], registered=3, photos=3, models=[3])))
+"""
+
+
+def test_correct_photo_set_runs_the_helper(scene, tmp_path):
+    import processing
+    from qgis.core import QgsPointXY, QgsVectorLayer
+    from photofootprint.geo import true_north_offset
+    layer, dem, feats, (x, y) = scene
+    offset = true_north_offset(QgsPointXY(x, y), layer.crs(), layer.crs(), layer.transformContext())
+    true_h = {"a.jpg": 10.0, "b.jpg": 95.0, "c.jpg": 250.0}
+    cams, imgs = _model_text(feats, x, y, true_h, offset)
+    (tmp_path / "model.json").write_text(json.dumps(dict(c=cams, i=imgs)))
+    f = tmp_path / "sfm_helper.py"
+    f.write_text(SFM_HELPER)
+    import sys
+    cmd = (f'"{sys.executable}" "{f}" "{tmp_path / "model.json"}"' if sys.platform == "win32"
+           else f"{sys.executable} {f} {tmp_path / 'model.json'}")
+    out = str(tmp_path / "set.gpkg")
+    res = processing.run("photofootprint:correctphotoset", {"PHOTOS": layer, "COMMAND": cmd, "COLMAP": "my-colmap",
+                                                           "MOVE": False, "ANCHORS": True, "OUTPUT": out})
+    assert res["MATCHED"] == 3
+    rows = {r["path"].split("/")[-1]: r for r in QgsVectorLayer(out, "s", "ogr").getFeatures()}
+    for name, h in true_h.items():
+        assert _diff(rows[name]["heading"], h) < 0.1 and rows[name]["heading_source"] == "sfm", name

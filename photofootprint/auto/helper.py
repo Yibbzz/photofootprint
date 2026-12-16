@@ -129,6 +129,77 @@ def correct_photo(req, scene, matcher, rng):
     return out
 
 
+EXHAUSTIVE_MAX = 150         # photo sets up to this size: every pair is matched; larger: neighbours in time order
+
+
+def run_sfm(req):
+    """Structure from motion with COLMAP on a photo set. req: photos [{path}], in time order; colmap: the program.
+    Returns the largest model as COLMAP text (cameras_txt, images_txt) plus counts. Needs no GPU, but SIFT is
+    much faster with one."""
+    import shutil
+    import subprocess
+    import tempfile
+    colmap = req.get("colmap") or "colmap"
+    photos = req.get("photos") or []
+    if len(photos) < 3:
+        raise ValueError("structure from motion needs at least 3 photos")
+    work = tempfile.mkdtemp(prefix="pf_sfm_")
+    try:
+        img = os.path.join(work, "images")
+        os.makedirs(img)
+        seen = set()
+        for p in photos:
+            src = to_local_path(p["path"])
+            name = os.path.basename(src)
+            if name.lower() in seen or not os.path.exists(src):
+                continue
+            seen.add(name.lower())
+            os.symlink(os.path.abspath(src), os.path.join(img, name))
+        db = os.path.join(work, "db.db")
+
+        def step(label, args):
+            log(f"{label}")
+            r = subprocess.run([colmap] + args, capture_output=True, text=True)
+            if r.returncode != 0:
+                raise RuntimeError(f"COLMAP {args[0]} failed: {(r.stderr or r.stdout)[-600:]}")
+
+        step(f"finding features in {len(seen)} photos",
+             ["feature_extractor", "--database_path", db, "--image_path", img,
+              "--ImageReader.camera_model", "SIMPLE_RADIAL", "--ImageReader.single_camera_per_folder", "1"])
+        if len(seen) <= EXHAUSTIVE_MAX:
+            step("matching every pair", ["exhaustive_matcher", "--database_path", db])
+        else:
+            step("matching neighbours in time order", ["sequential_matcher", "--database_path", db,
+                                                       "--SequentialMatching.overlap", "20",
+                                                       "--SequentialMatching.quadratic_overlap", "1"])
+        out = os.path.join(work, "sparse")
+        os.makedirs(out)
+        step("reconstructing (the longest step)", ["mapper", "--database_path", db, "--image_path", img,
+                                                   "--output_path", out])
+        models = [os.path.join(out, m) for m in sorted(os.listdir(out))]
+        if not models:
+            raise ValueError("COLMAP could not reconstruct these photos: do they overlap?")
+        best, best_n, sizes = None, -1, []
+        for m in models:
+            t = m + "_txt"
+            os.makedirs(t)
+            step(f"exporting model {os.path.basename(m)}", ["model_converter", "--input_path", m, "--output_path", t,
+                                                            "--output_type", "TXT"])
+            with open(os.path.join(t, "images.txt")) as fh:
+                n = sum(1 for ln in fh if ln.strip() and not ln.startswith("#")) // 2
+            sizes.append(n)
+            if n > best_n:
+                best, best_n = t, n
+        with open(os.path.join(best, "cameras.txt")) as fc, open(os.path.join(best, "images.txt")) as fi:
+            ans = dict(cameras_txt=fc.read(), images_txt=fi.read(), registered=best_n, photos=len(seen),
+                       models=sorted(sizes, reverse=True))
+        log(f"model with {best_n} of {len(seen)} photos" + (f" (other models: {sorted(sizes, reverse=True)[1:]})"
+                                                             if len(sizes) > 1 else ""))
+        return ans
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 class Service:
     """Holds the matcher and the meshes between requests (serve mode keeps one alive)."""
 
@@ -154,6 +225,8 @@ class Service:
         return self.scenes[key]
 
     def answer(self, req):
+        if "sfm" in req:
+            return run_sfm(req["sfm"])
         if "references" in req:
             return self.answer_photos(req)
         t0 = time.time()
