@@ -348,3 +348,32 @@ loop, or shoot along each side; avoid out-and-back.
 Bridges help a little: Mapillary's viewpoints rarely overlap the author's closely enough (portrait photos 12.7 m
 apart, many facing facades). Crowd photos are no substitute for an overlapping survey.
 
+## 14. Open LoD2 city model: silhouette alignment (egenioussBench, 2026-12-16)
+
+LGLN LoD2 buildings (CityGML 2024, every building CC BY 4.0), camera height from the open DGM1 + 1.5 m. Photos are
+labelled building / sky / other by SegFormer-B2 (ADE20K); the LoD2 walls and roofs are rendered as 360 deg building
+masks (0.2 deg/px) and the photo's labels slid round them; score = balanced agreement, trees and cars ignored. At the
+true pose the score is 0.94-0.99, so heights and conventions are right (bench/egen_lod2.py, egen_lod2_block.py).
+
+| placement | photos | heading median (p90) | position median (p90) | within 1 m |
+|---|---|---|---|---|
+| phone | 40 | 1.71 (5.43) deg | 5.45 (6.72) m | |
+| LoD2, one photo at a time (+-10 m, +-15 deg) | 40 | 0.52 (4.47) | 3.73 (9.37) | 8 % |
+| SfM block placed on GPS | 412 | 2.54 (2.87) | 4.68 (7.54) | 0 % |
+| **SfM block + LoD2 (one turn + shift, fitted on 40 photos)** | **412** | **0.34 (0.67)** | **0.79 (1.99)** | **61 %** |
+| (fitted on 3 photos) | 412 | 0.14 (0.52) | 0.80 (2.34) | 62 % |
+
+Pooled over a block, an open city model places the photos as well as three mesh anchors (0.80 m) and close to
+thirteen (0.58 m); no anchors, no mesh, fully automatic. Single photos are noisy: the score surface is flat over a
+few metres. Correction found: turn -2.2 deg, shift (-1.75, -4.00) m, matching the GPS block bias.
+
+### More negative results (2026-12-16)
+
+| method | result |
+|---|---|
+| OrienterNet (CVPR 2023, MGL weights), OSM tile 64 m around the GPS, 40 photos | position 13.95 m median (p90 37.2), heading 4.4 deg but p90 179 |
+| same, phone pitch/roll rectification | 16.38 m, heading 2.6 deg (p90 179) |
+| LightGlue + Doppelgangers++ (0.8) on the Mapillary walk | 5 models, biggest 83 photos with up spread 10.8 deg; anchors 12.1 m, heading p90 30 deg |
+| LightGlue + Doppelgangers (original, 0.8) | biggest 107 photos, up spread 14.7 deg; anchors 17.7 m, heading p90 144 deg |
+| VGGT-Long loop detection (SALAD) on the Mapillary walk | 0 loop pairs found |
+
