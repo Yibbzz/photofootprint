@@ -144,3 +144,21 @@ offset cannot be learnt from this. The likely cause: Android works out azimuth f
 points at the sky when the phone is held upright for a portrait photo. Field advice added to the user guide:
 landscape, or tilt the phone slightly down. Photo-to-photo on the same walk: 0 confident, 3 unsure of 79. Only 7
 photos had a reference within 30 m facing within 60 deg, because the walk rarely looked at the same thing twice.
+
+## 7. Claude picking the points by eye (bench/egen_vlm_prep.py, egen_vlm_solve.py)
+
+Claude was shown 10 egenioussBench photos (undistorted, with a pixel grid) and a 100 m orthophoto of each spot (metre
+grid, phone position and compass arrow). It picked matching points without seeing the true pose; they were then
+solved with the plugin's point solver and scored against the truth.
+
+| photos | heading after | position |
+|---|---|---|
+| 8 along a straight street (one point: the street's vanishing direction vs the line of parked cars) | 0.1-0.7 deg | not solved (1 point) |
+| 2 at a tram junction (one point: a building corner about 40 m away) | 7.6 and 8.2 deg (from 14 and 17) | not solved |
+| all 10 | median 0.4 deg, 80 % within 2 deg, worst 8.2 | |
+
+Straight streets are easy: the vanishing direction against the line of the street on the map gives the heading
+within a degree. Recognising a specific building corner across views was much rougher: half the error was removed,
+but the result was still 8 deg off. Caveats: a small sample, 8 of 10 on one street, and those 8 started within 5 deg.
+Only single points were picked, so positions were not corrected. A useful fallback for photos looking along a street.
+It is not a general solution, and it costs several image views per photo.
