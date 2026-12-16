@@ -54,6 +54,7 @@ for a in ans['results']:
                share=a.get('inlier_share'), gross=gross)
     if a['verdict'] != 'failed':
         row.update(err_h=abs(wrap(a['heading'] - g['heading'])), err_pos=math.hypot(a['x'] - g['x'], a['y'] - g['y']))
+        row.update(x=a['x'], y=a['y'], heading=a['heading'])
     rep.append(row)
 json.dump(dict(device=ans.get('device'), rows=rep), open(out, 'w'), indent=1)
 for v, grp in [(v, g) for g in ('clean', 'gross') for v in ('confident', 'unsure', 'failed')]:

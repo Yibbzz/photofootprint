@@ -225,3 +225,18 @@ Five anchors from the mesh auto-correct (about 0.5 m) or careful clicks would pu
 and 0.25 deg, from 5.3 m and 1.6 deg. This is the design for "upload and correct": SfM ties the set together,
 and a handful of anchors from whichever method works on that site (mesh, photo-to-photo, Claude or a person)
 place it. The anchors here are simulated; the next step is to use real auto-correct answers as anchors.
+
+### Real anchors: mesh auto-correct answers (bench/sfm_real_anchor.py)
+
+The plugin's helper ran on 15 photos spread along the walk (phone compass as recorded): 13 confident (0.62 m,
+0.27 deg median; 0 wrong), 2 unsure (wrong; not used). The block was fitted to the confident answers:
+
+| anchors | all 412 photos: position median (p90) | heading median (p90) |
+|---|---|---|
+| all 13 | **0.58 (0.86) m** | **0.34 (0.67) deg** |
+| 5 (200 random picks) | 0.69 m, worst pick 1.94 m | 0.34 deg, worst 0.87 |
+| 3 (200 random picks) | 0.80 m, worst pick 3.06 m | 0.34 deg, worst 0.94 |
+
+**End to end and fully automatic, all 412 photos go from 5.3 m / 1.6 deg to 0.58 m / 0.34 deg**, with the mesh
+auto-correct run on only 15 of them (about 3 minutes rather than 80). This works where a mesh exists. Elsewhere
+the anchors must come from photo-to-photo with the DSM, or a few points picked by Claude or a person.
