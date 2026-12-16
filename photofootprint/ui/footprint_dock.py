@@ -376,6 +376,9 @@ class FootprintDock(QgsDockWidget):
 
     def load_selected(self, *args):
         layer = self._watched
+        if (self._pairs and self._photo is not None and layer is not None
+                and [int(i) for i in layer.selectedFeatureIds()] == [int(self._photo[1])]):
+            return                      # the same photo re-selected (e.g. a map click on it): keep the points
         self._photo = None
         self._reset_correction()
         self.clear_probable()           # a new photo: the old probable footprint no longer applies
@@ -588,7 +591,8 @@ class FootprintDock(QgsDockWidget):
         if self.correct_button.isChecked():
             self._pending_px = (u, v)
             self.canvas.setMapTool(self.pick_tool)
-            self.status.setText(f"Point {len(self._pairs) + 1}: now click the same spot on the map.")
+            self.status.setText(f"Point {len(self._pairs) + 1}: now click the same spot on the map "
+                                f"({len(self._pairs)} placed so far; another photo click moves this point).")
             return
         dem_layer, _ = self._dem
         try:
@@ -700,6 +704,8 @@ class FootprintDock(QgsDockWidget):
             self.remove_button.setEnabled(False)
             self.remove_button.setText("Remove last point")
         self._pending_px = None
+        if hasattr(self, "image"):
+            self.image.show_points([])
         self._roll = None
         self._moved = None
         self.correction = None
@@ -797,6 +803,8 @@ class FootprintDock(QgsDockWidget):
         for i, mk in enumerate(self.pick_markers):        # the suspect point turns red on the map
             bad = self._check is not None and self._check.suspect == i
             mk.setColor(QColor(214, 39, 40) if bad else QColor(44, 160, 44))
+        self.image.show_points([(p[0], p[1]) for p in pairs])
+        self.image.hide_marker()
         self.remove_button.setEnabled(bool(pairs))
         self.remove_button.setText("Remove suspect point" if self._check is not None and self._check.suspect is not None
                                    else "Remove last point")
