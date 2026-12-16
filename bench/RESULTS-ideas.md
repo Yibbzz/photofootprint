@@ -363,6 +363,10 @@ true pose the score is 0.94-0.99, so heights and conventions are right (bench/eg
 | **SfM block + LoD2 (one turn + shift, fitted on 40 photos)** | **412** | **0.34 (0.67)** | **0.79 (1.99)** | **61 %** |
 | (fitted on 3 photos) | 412 | 0.14 (0.52) | 0.80 (2.34) | 62 % |
 
+Repeat fits (different photos): 20 photos, subset 3: coarse 0.78 m / 0.16 deg, fine 1.07 m; 20 photos, subset 7:
+coarse 0.79 m / 0.34 deg, fine 0.82 m. The coarse pass (1 m tables, bilinear) gives 0.78-0.80 m in all four fits;
+the fine pass (0.25 m tables over +-1.5 m) never improves on it (0.82-1.32 m), so the coarse pass is the method.
+
 Pooled over a block, an open city model places the photos as well as three mesh anchors (0.80 m) and close to
 thirteen (0.58 m); no anchors, no mesh, fully automatic. Single photos are noisy: the score surface is flat over a
 few metres. Correction found: turn -2.2 deg, shift (-1.75, -4.00) m, matching the GPS block bias.
@@ -376,4 +380,24 @@ few metres. Correction found: turn -2.2 deg, shift (-1.75, -4.00) m, matching th
 | LightGlue + Doppelgangers++ (0.8) on the Mapillary walk | 5 models, biggest 83 photos with up spread 10.8 deg; anchors 12.1 m, heading p90 30 deg |
 | LightGlue + Doppelgangers (original, 0.8) | biggest 107 photos, up spread 14.7 deg; anchors 17.7 m, heading p90 144 deg |
 | VGGT-Long loop detection (SALAD) on the Mapillary walk | 0 loop pairs found |
+
+
+
+### EA lidar point cloud as the UK stand-in for LoD2 (Mapillary walk, Reading, 2026-12-16)
+
+National LIDAR Programme 2019 (OGL), tile SU77SW; building tops from class 6 (0.5 m grid, 3x3 grey closing; only
+about 0.3 building returns per m2), ground from class 2. The building silhouette per azimuth is the highest building
+edge along the ray; sky pixels should lie above it and building pixels below. Each COLMAP piece (5 pieces, 132
+photos with reference headings) placed on GPS, then one turn + shift fitted on up to 20 photos
+(tools/mly_lidar_block.py).
+
+| placement | heading median (p90) | position median (p90), against Mapillary |
+|---|---|---|
+| pieces on GPS | 4.08 (15.6) deg | 2.07 (9.04) m |
+| + lidar silhouettes | 3.70 (9.7) deg | 6.01 (9.05) m |
+
+Inconclusive, leaning negative: four of five pieces were turned 6-9 deg and shifted 3-7 m, near the search limits,
+which marks an unreliable fit (sparse roof returns, short pieces). Mapillary's positions are fitted to the same GPS,
+so the position column cannot judge a correction away from GPS; the heading column shows little gain. The LoD2
+result does not carry over to this UK lidar.
 
