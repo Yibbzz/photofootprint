@@ -380,6 +380,7 @@ few metres. Correction found: turn -2.2 deg, shift (-1.75, -4.00) m, matching th
 | LightGlue + Doppelgangers++ (0.8) on the Mapillary walk | 5 models, biggest 83 photos with up spread 10.8 deg; anchors 12.1 m, heading p90 30 deg |
 | LightGlue + Doppelgangers (original, 0.8) | biggest 107 photos, up spread 14.7 deg; anchors 17.7 m, heading p90 144 deg |
 | VGGT-Long loop detection (SALAD) on the Mapillary walk | 0 loop pairs found |
+| VGGT-Long (VGGT-1B, fp16 backbone, chunks of 4 with overlap 2: the most a 6 GB GPU holds; authors use 60) | one 150-photo model, no flips (up spread 7.4 deg median; heading p90 10.9 deg on GPS) but drift: GPS 8.06 deg / 5.54 m, 15 anchors 4.20 deg / 9.80 m (COLMAP pieces on anchors: 1.21 deg / 0.66 m) |
 
 
 
