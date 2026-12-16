@@ -28,7 +28,7 @@ for m in meta:
         z = win.value_at(x, y)
         if z is not None and np.isfinite(z):
             pairs.append((u, v, x, y, float(z)))
-    psd = 5.0 if len(pairs) >= 5 else None
+    psd = 5.0 if len(pairs) >= int(os.environ.get('POSMIN', '5')) else None
     c = solve(cam, (m['x0'], m['y0'], zc), m['heading0'], m['pitch0'], m['roll0'], pairs, position_sd=psd)
     g = m['gt']
     e_h = abs(wrap(c.heading - g['heading']))

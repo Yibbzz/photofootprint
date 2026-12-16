@@ -240,3 +240,14 @@ The plugin's helper ran on 15 photos spread along the walk (phone compass as rec
 **End to end and fully automatic, all 412 photos go from 5.3 m / 1.6 deg to 0.58 m / 0.34 deg**, with the mesh
 auto-correct run on only 15 of them (about 3 minutes rather than 80). This works where a mesh exists. Elsewhere
 the anchors must come from photo-to-photo with the DSM, or a few points picked by Claude or a person.
+
+### Claude as an anchor source (5-point picks): not with this imagery
+
+To be an anchor a photo needs its position corrected, which needs 5 or more well-spread points, some within about
+10 m. A zoomed orthophoto (40 m square; the mesh ortho is 0.25 m per pixel) was prepared. Near ground features
+(kerbs, tree pits, manholes) could not be told apart: the ortho is soft when enlarged, and the near ground is
+mostly under tree crowns and parked cars. Only one photo got two confident points (a building corner 6 m away and
+the street's far end). Position 2.1 -> 2.0 m (no gain); heading 1.8 deg, worse than the one-point street pick
+(0.7). With this imagery, Claude is a heading aid for street views, not an anchor source. Anchors should come
+from the mesh auto-correct, photo-to-photo with the DSM, or a person clicking in the plugin. Sharper imagery
+(5-10 cm aerials, crisp LiDAR building outlines) might change this; untested.

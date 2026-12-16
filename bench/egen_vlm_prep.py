@@ -22,7 +22,10 @@ SHIFT = int(os.environ.get('SHIFT', '5'))
 pick = [rows[(i + SHIFT) % len(rows)] for i in np.linspace(0, len(rows) - 1, N).astype(int)]
 ds = gdal.Open(ortho_p)
 gt = ds.GetGeoTransform()
-HALF, SCALE = 50.0, 2          # 100 m square, shown at 2 screen px per ortho px (0.125 m per px)
+HALF = float(os.environ.get('HALF', '50'))      # half-width of the map square, m
+SCALE = int(os.environ.get('SCALE', '2'))       # screen px per ortho px
+STEPM = int(os.environ.get('GRID', '10'))       # grid spacing, m
+TAG = os.environ.get('TAG', 'map')
 meta = []
 for k, r in enumerate(pick, 1):
     an = r['android']
@@ -45,7 +48,7 @@ for k, r in enumerate(pick, 1):
     m = np.dstack(bands[::-1]).astype(np.uint8) if len(bands) == 3 else cv2.cvtColor(bands[0].astype(np.uint8), cv2.COLOR_GRAY2BGR)
     m = cv2.resize(m, (n * SCALE, n * SCALE), interpolation=cv2.INTER_CUBIC)
     S = m.shape[0]; ppm = S / (2 * HALF)
-    for d in range(-50, 51, 10):
+    for d in range(-int(HALF), int(HALF) + 1, STEPM):
         p = int(round((d + HALF) * ppm))
         cv2.line(m, (p, 0), (p, S - 1), (255, 255, 0), 1)
         cv2.line(m, (0, S - 1 - p), (S - 1, S - 1 - p), (255, 255, 0), 1)
@@ -53,10 +56,10 @@ for k, r in enumerate(pick, 1):
         cv2.putText(m, f'N{d:+d}', (2, S - 1 - p - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 0), 1)
     cc = (S // 2, S // 2)
     a = np.radians(h0)
-    tip = (int(cc[0] + 25 * ppm * np.sin(a)), int(cc[1] - 25 * ppm * np.cos(a)))
+    tip = (int(cc[0] + HALF / 2 * ppm * np.sin(a)), int(cc[1] - HALF / 2 * ppm * np.cos(a)))
     cv2.circle(m, cc, 6, (0, 0, 255), 2)
     cv2.arrowedLine(m, cc, tip, (0, 0, 255), 2, tipLength=0.08)
-    cv2.imwrite(os.path.join(outdir, f'{k:02d}_map.jpg'), m, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    cv2.imwrite(os.path.join(outdir, f'{k:02d}_{TAG}.jpg'), m, [cv2.IMWRITE_JPEG_QUALITY, 90])
     meta.append(dict(k=k, image=r['image'], x0=an['x'], y0=an['y'], heading0=h0, pitch0=an['pitch'],
                      roll0=an['roll'], gt=r['gt'], start_err=abs(wrap(h0 - r['gt']['heading']))))
     print(k, r['image'], f'start heading error {meta[-1]["start_err"]:.1f} deg')
