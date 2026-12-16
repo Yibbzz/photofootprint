@@ -227,3 +227,25 @@ def test_correct_from_earlier_photos_moves_photos_with_an_elevation_model(scene,
         dy = r.geometry().asPoint().y() - before.geometry().asPoint().y()
         assert (dx * dx + dy * dy) ** 0.5 == pytest.approx(3.0, abs=0.05)
         assert abs((r["heading"] - before["heading"] - 2.0 + 180) % 360 - 180) < 0.05
+
+
+def test_correct_from_earlier_photos_can_use_slider_photos(scene, tmp_path):
+    import processing
+    from qgis.core import QgsVectorLayer
+    layer, dem, feats, (x, y) = scene
+    f = tmp_path / "photos_helper.py"
+    f.write_text(PHOTOS_HELPER)
+    cmd = f'"{sys.executable}" "{f}"' if sys.platform == "win32" else f"{sys.executable} {f}"
+    layer.startEditing()
+    layer.changeAttributeValue(feats["a.jpg"].id(), layer.fields().indexOf("heading_source"), "manual")
+    assert layer.commitChanges()
+    with pytest.raises(Exception, match="trusted heading"):
+        processing.run("photofootprint:autocorrectphotos", {"PHOTOS": layer, "COMMAND": cmd, "MANUAL": False,
+                                                             "APPLY": True, "OUTPUT": str(tmp_path / "none.gpkg")})
+    out = str(tmp_path / "manual.gpkg")
+    res = processing.run("photofootprint:autocorrectphotos", {"PHOTOS": layer, "COMMAND": cmd, "MANUAL": True,
+                                                               "APPLY": True, "UNSURE": False, "OUTPUT": out})
+    rows = {r["path"].replace("\\", "/").split("/")[-1]: r for r in QgsVectorLayer(out, "o", "ogr").getFeatures()}
+    assert rows["a.jpg"]["auto_verdict"] == "skipped" and rows["a.jpg"]["heading_source"] == "manual"
+    conf = [r for r in rows.values() if r["auto_verdict"] == "confident"]
+    assert res["APPLIED"] == 1 and conf[0]["heading_sd"] == pytest.approx(5.0)

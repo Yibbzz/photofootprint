@@ -30,6 +30,7 @@ FIELDS = [("auto_verdict", compat.STRING), ("auto_reason", compat.STRING), ("aut
 
 class AutoCorrectPhotosAlgorithm(QgsProcessingAlgorithm):
     PHOTOS, DEM, DTM, COMMAND, APPLY, UNSURE, OUTPUT = "PHOTOS", "DEM", "DTM", "COMMAND", "APPLY", "UNSURE", "OUTPUT"
+    MANUAL = "MANUAL"
 
     def name(self):
         return "autocorrectphotos"
@@ -67,6 +68,9 @@ class AutoCorrectPhotosAlgorithm(QgsProcessingAlgorithm):
                                                             optional=True))
         self.addParameter(QgsProcessingParameterString(self.COMMAND, "Helper command",
                                                        defaultValue=str(s.value(COMMAND_KEY, "") or "")))
+        self.addParameter(QgsProcessingParameterBoolean(
+            self.MANUAL, "Also use photos set with the sliders (manual) as references: about 5 deg less exact",
+            defaultValue=True))
         self.addParameter(QgsProcessingParameterBoolean(self.APPLY, "Apply confident corrections", defaultValue=True))
         self.addParameter(QgsProcessingParameterBoolean(self.UNSURE, "Also apply unsure corrections",
                                                         defaultValue=False))
@@ -99,10 +103,12 @@ class AutoCorrectPhotosAlgorithm(QgsProcessingAlgorithm):
         else:
             to_xy = self._local_transform(source, context)
 
+        self._use_manual = self.parameterAsBoolean(parameters, self.MANUAL, context)
         rows, refs, photos, offsets = [], [], [], {}
         for feat in source.getFeatures():
             attrs = {f.name(): feat[f.name()] for f in source.fields()}
-            note, req, trusted, off = self._request(feat, attrs, to_xy, layer_source, geo, source, context)
+            note, req, trusted, off = self._request(feat, attrs, to_xy, layer_source, geo, source, context,
+                                                    use_manual=self._use_manual)
             rows.append((feat, attrs, note if not trusted else "reference (trusted heading)"))
             if req is None:
                 continue
@@ -110,7 +116,7 @@ class AutoCorrectPhotosAlgorithm(QgsProcessingAlgorithm):
             (refs if trusted else photos).append(req)
         if not refs:
             raise QgsProcessingException("No photo in the layer has a trusted heading (heading_source corrected_1, "
-                                         "corrected_2, skyline, sfm or auto_mesh). Correct a few first, by clicking "
+                                         "corrected_2, skyline, sfm or auto_mesh, or manual with the slider option). Correct a few first, by clicking "
                                          "points or with the mesh auto-correct.")
         results = {}
         if photos:
@@ -148,6 +154,10 @@ class AutoCorrectPhotosAlgorithm(QgsProcessingAlgorithm):
                                           source.sourceCrs())
         if sink is None:
             raise QgsProcessingException("Could not create the output layer.")
+        n_manual = sum(1 for _f, a, _n in rows if str(a.get("heading_source")) == "manual") if self._use_manual else 0
+        sd_out = max(HEADING_SD[client.METHOD_PHOTOS], HEADING_SD["manual"]) if n_manual else HEADING_SD[client.METHOD_PHOTOS]
+        if n_manual:
+            feedback.pushInfo(f"{n_manual} slider-set (manual) photos used as references: corrected headings get +/-{sd_out:g} deg, not +/-{HEADING_SD[client.METHOD_PHOTOS]:g}.")
         stats = {"confident": 0, "unsure": 0, "failed": 0, "skipped": 0, "applied": 0, "moved": 0}
         for feat, attrs, note in rows:
             out = dict(attrs)
@@ -171,7 +181,7 @@ class AutoCorrectPhotosAlgorithm(QgsProcessingAlgorithm):
                     out["pitch"] = round(c.pitch, 2)
                     out["roll"] = round(c.roll, 2)
                     out["heading_source"] = client.METHOD_PHOTOS
-                    for k, val in (("pitch_source", client.METHOD_PHOTOS), ("heading_sd", HEADING_SD[client.METHOD_PHOTOS])):
+                    for k, val in (("pitch_source", client.METHOD_PHOTOS), ("heading_sd", sd_out)):
                         if k in names:
                             out[k] = val
                     if geo and c.position_solved and c.x is not None:
@@ -204,7 +214,7 @@ class AutoCorrectPhotosAlgorithm(QgsProcessingAlgorithm):
         return QgsCoordinateTransform(source.sourceCrs(), local, context.transformContext())
 
     @staticmethod
-    def _request(feat, attrs, to_xy, layer_source, geo, source, context):
+    def _request(feat, attrs, to_xy, layer_source, geo, source, context, use_manual=False):
         """(note, request or None, trusted, true-north offset). Never raises."""
         try:
             setup = camera_from_attributes(attrs)
@@ -212,7 +222,8 @@ class AutoCorrectPhotosAlgorithm(QgsProcessingAlgorithm):
                 return "360 photo: not corrected", None, False, 0.0
             if feat.geometry().isEmpty():
                 return "no location", None, False, 0.0
-            trusted = str(attrs.get("heading_source")) in TRUSTED
+            trusted = str(attrs.get("heading_source")) in TRUSTED or (
+                use_manual and str(attrs.get("heading_source")) == "manual")
             if trusted and setup.heading is None:
                 return "trusted source but no heading", None, False, 0.0
             pt = to_xy.transform(feat.geometry().asPoint())
