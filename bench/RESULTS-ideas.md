@@ -311,3 +311,19 @@ between photos within 20 or 40 m by GPS. Licence note: SuperPoint weights and MA
 
 Open outlines fix heading as well as the DSM did (0.30 vs 0.29 deg), but position only by 1-2 m: OSM tracing
 accuracy and non-wall points limit it. Heading can be fixed from open data alone; position still needs anchors.
+
+### LightGlue within 20/40 m, and GLOMAP (global SfM, COLMAP 4.2 global_mapper): no fix (2026-12-16)
+
+| matches / mapper | biggest model | heading median (p90), 15 anchors | position median |
+|---|---|---|---|
+| SIFT exhaustive / incremental (reference) | 50 | 1.21 (5.6) deg | 0.66 m |
+| LightGlue within 40 m (3,591 of 10,389 pairs) / incremental | 107 | 17.6 (176) | 22 m |
+| LightGlue within 20 m (1,588 pairs) / incremental | 107 | 0.94 (174) | 3.2 m |
+| SIFT exhaustive / GLOMAP | 108 + 42 | 2.81 (172) | 4.2 m |
+| LightGlue within 20 m / GLOMAP | 150 | 10.6 (118) | 58 m |
+| LightGlue all pairs / GLOMAP | 150 | 163 | 48 m |
+
+Every route to bigger models gave some photos about 170 deg off. The global mapper absorbs false links that the
+incremental mapper's per-image checks reject. Open question: look-alike false matches (Doppelgangers) or a route
+that passes the same street twice in opposite directions.
+
