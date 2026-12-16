@@ -129,6 +129,7 @@ def correct_photo(req, scene, matcher, rng):
     return out
 
 
+MIN_MODEL = 8              # smaller models are not returned
 EXHAUSTIVE_MAX = 150         # photo sets up to this size: every pair is matched; larger: neighbours in time order
 
 
@@ -193,6 +194,15 @@ def run_sfm(req):
         with open(os.path.join(best, "cameras.txt")) as fc, open(os.path.join(best, "images.txt")) as fi:
             ans = dict(cameras_txt=fc.read(), images_txt=fi.read(), registered=best_n, photos=len(seen),
                        models=sorted(sizes, reverse=True))
+        # every model big enough to place on its own (largest first): walks often split at corners
+        extra = []
+        for m, n in sorted(zip(models, sizes), key=lambda t: -t[1]):
+            t = m + "_txt"
+            if t == best or n < MIN_MODEL:
+                continue
+            with open(os.path.join(t, "cameras.txt")) as fc, open(os.path.join(t, "images.txt")) as fi:
+                extra.append(dict(cameras_txt=fc.read(), images_txt=fi.read(), registered=n))
+        ans["more_models"] = extra
         log(f"model with {best_n} of {len(seen)} photos" + (f" (other models: {sorted(sizes, reverse=True)[1:]})"
                                                              if len(sizes) > 1 else ""))
         return ans

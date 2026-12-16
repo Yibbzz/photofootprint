@@ -80,10 +80,16 @@ class CorrectPhotoSetAlgorithm(ApplySfmPosesAlgorithm):
         if ans.get("error"):
             raise QgsProcessingException(f"Structure from motion failed: {ans['error']}")
         feedback.pushInfo(f"{ans.get('registered')} of {ans.get('photos')} photos joined the main reconstruction.")
-        if ans.get("registered", 0) < 0.5 * ans.get("photos", 1):
-            feedback.pushWarning("Fewer than half the photos joined: they may not overlap enough (each photo should "
+        joined = ans.get("registered", 0) + sum(m.get("registered", 0) for m in ans.get("more_models") or [])
+        if joined < 0.5 * ans.get("photos", 1):
+            feedback.pushWarning("Fewer than half the photos joined any model: they may not overlap enough (each photo should "
                                  "share about half its view with the next).")
         try:
-            return sfm.parse_colmap(ans["cameras_txt"], ans["images_txt"])
+            out = [sfm.parse_colmap(ans["cameras_txt"], ans["images_txt"])]
+            out += [sfm.parse_colmap(m["cameras_txt"], m["images_txt"]) for m in ans.get("more_models") or []]
         except (KeyError, ValueError) as e:
             raise QgsProcessingException(f"Could not read the reconstruction: {e}")
+        if len(out) > 1:
+            feedback.pushInfo(f"The photos formed {len(out)} separate models of 8 or "
+                              f"more photos ({sum(len(r.cameras) for r in out)} photos in all); each is placed on its own.")
+        return out

@@ -22,6 +22,8 @@ ANCHOR_HEADING = ("corrected_1", "corrected_2", "skyline", "auto_mesh")
 ANCHOR_POSITION = ("corrected", "surveyed")
 ANCHORED_HEADING_SD = 0.75
 ANCHORED_POSITION_SD = 0.75
+MAX_GPS_TURN_SD = 2.0      # a smaller model placed from GPS with a vaguer turn than this is not used (a
+                           # 150-photo Mapillary walk: such models made headings worse than the compass)
 FIELDS = [("sfm_note", compat.STRING)]
 
 
@@ -89,9 +91,13 @@ class ApplySfmPosesAlgorithm(QgsProcessingAlgorithm):
         move = self.parameterAsBool(parameters, self.MOVE, context)
         use_anchors = self.parameterAsBool(parameters, self.ANCHORS, context)
         feats = list(source.getFeatures())
-        recon = self._reconstruction(parameters, context, feedback, feats)
-        feedback.pushInfo(f"{recon.source} model with {len(recon.cameras)} photos"
-                          f"{', georeferenced' if recon.georeferenced else ''}.")
+        recons = self._reconstruction(parameters, context, feedback, feats)
+        if not isinstance(recons, list):
+            recons = [recons]
+        for recon in recons[:1]:
+            feedback.pushInfo(f"{recon.source} model with {len(recon.cameras)} photos"
+                              f"{', georeferenced' if recon.georeferenced else ''}"
+                              f"{f' (and {len(recons) - 1} smaller models)' if len(recons) > 1 else ''}.")
         by_key = {}
         for f in feats:
             if not f.geometry().isEmpty():
@@ -100,7 +106,7 @@ class ApplySfmPosesAlgorithm(QgsProcessingAlgorithm):
 
         poses = {}                                  # key -> (x, y, true heading, pitch, roll, heading_sd, pos_sd, cam)
         anchors, heads, keep = {}, {}, set()
-        if use_anchors and not recon.georeferenced:
+        if use_anchors and not recons[0].georeferenced:
             for k, f in by_key.items():
                 pt = f.geometry().asPoint()
                 h = _num(f["heading"]) if "heading" in f.fields().names() else None
@@ -109,55 +115,70 @@ class ApplySfmPosesAlgorithm(QgsProcessingAlgorithm):
                     heads[k] = (h + true_north_offset(pt, crs, crs, tctx)) % 360.0     # true -> grid
                 if "position_source" in f.fields().names() and str(f["position_source"]) in ANCHOR_POSITION:
                     anchors[k] = (pt.x(), pt.y())
-        model_keys = {sfm.match_key(c.name) for c in recon.cameras}
-        n_anc = len(set(anchors) & model_keys)
-        if recon.georeferenced:
-            to_layer = QgsCoordinateTransform(WGS84, crs, tctx)
-            for c in recon.cameras:
-                lat, lon, _ = sfm.enu_to_lla(c.x, c.y, c.z, recon.reference)
-                h, p, r = sfm.matrix_to_angles(sfm.enu_matrix_at(c.matrix, c.x, c.y, recon.reference))
-                pt = to_layer.transform(QgsPointXY(lon, lat))
-                poses[sfm.match_key(c.name)] = (pt.x(), pt.y(), h, p, r, HEADING_SD["sfm"], GEOREF_POSITION_SD, c)
-        elif n_anc >= sfm.MIN_ANCHORS:
-            try:
-                placed, fit = sfm.align_to_anchors(recon, anchors, heads)
-            except ValueError as e:
-                raise QgsProcessingException(f"Could not place the model on the corrected photos: {e}")
-            feedback.pushInfo(f"Placed on {fit.used} corrected photos (anchors): fit {fit.rms_m:.2f} m rms"
-                              f"{'; turn from ' + str(len(set(heads) & model_keys)) + ' trusted headings' if len(set(heads) & model_keys) >= sfm.MIN_ANCHORS else ''}.")
-            if fit.used < 5:
-                feedback.pushWarning("Fewer than 5 anchors: the placement can be a metre or more off at the ends of "
-                                     "the walk. Correct a few more photos, spread along it, for a firmer fit.")
-            if fit.left_out:
-                feedback.pushWarning(f"{len(fit.left_out)} anchors disagreed with the rest and were not used: "
-                                     f"{', '.join(sorted(fit.left_out)[:10])}. Check their corrections.")
-            keep = set(anchors)
-            psd = max(ANCHORED_POSITION_SD, fit.rms_m)
-            for c in placed:
-                h, p, r = c.angles()
-                h = (h - true_north_offset(QgsPointXY(c.x, c.y), crs, crs, tctx)) % 360.0
-                poses[sfm.match_key(c.name)] = (c.x, c.y, h, p, r, ANCHORED_HEADING_SD, psd, c)
-        else:
-            if use_anchors and n_anc:
-                feedback.pushWarning(f"Only {n_anc} corrected photos (anchors) in the model; 3 are needed. Placing "
-                                     "from GPS, which may be off by several metres for the whole walk.")
-            gps = {k: (f.geometry().asPoint().x(), f.geometry().asPoint().y(), _num(f["z"]))
-                   for k, f in by_key.items()}
-            try:
-                placed, fit = sfm.align(recon, gps)
-            except ValueError as e:
-                raise QgsProcessingException(f"Could not place the model on the map: {e}")
-            feedback.pushInfo(f"Placed from {fit.used} GPS positions: scale {fit.scale:.4g}, GPS fit "
-                              f"{fit.rms_m:.1f} m rms, turn uncertainty {fit.heading_sd:.1f} deg (1 sd).")
-            if fit.left_out:
-                feedback.pushWarning(f"{len(fit.left_out)} photos' GPS disagreed with the rest and was not used "
-                                     f"to place the model: {', '.join(sorted(fit.left_out)[:10])}")
-            hsd = max(HEADING_SD["sfm"], fit.heading_sd)
-            psd = max(MIN_POSITION_SD, fit.rms_m / math.sqrt(fit.used))
-            for c in placed:
-                h, p, r = c.angles()                # relative to grid north of the layer CRS
-                h = (h - true_north_offset(QgsPointXY(c.x, c.y), crs, crs, tctx)) % 360.0
-                poses[sfm.match_key(c.name)] = (c.x, c.y, h, p, r, hsd, psd, c)
+        failed = []
+        for mi, recon in enumerate(recons):
+            if len(recons) > 1:
+                feedback.pushInfo(f"Model {mi + 1} of {len(recons)}: {len(recon.cameras)} photos.")
+            model_keys = {sfm.match_key(c.name) for c in recon.cameras}
+            n_anc = len(set(anchors) & model_keys)
+            if recon.georeferenced:
+                to_layer = QgsCoordinateTransform(WGS84, crs, tctx)
+                for c in recon.cameras:
+                    lat, lon, _ = sfm.enu_to_lla(c.x, c.y, c.z, recon.reference)
+                    h, p, r = sfm.matrix_to_angles(sfm.enu_matrix_at(c.matrix, c.x, c.y, recon.reference))
+                    pt = to_layer.transform(QgsPointXY(lon, lat))
+                    poses[sfm.match_key(c.name)] = (pt.x(), pt.y(), h, p, r, HEADING_SD["sfm"], GEOREF_POSITION_SD, c)
+            elif n_anc >= sfm.MIN_ANCHORS:
+                try:
+                    placed, fit = sfm.align_to_anchors(recon, anchors, heads)
+                except ValueError as e:
+                    failed.append(f"model {mi + 1} ({len(recon.cameras)} photos): {e}")
+                    continue
+                feedback.pushInfo(f"Placed on {fit.used} corrected photos (anchors): fit {fit.rms_m:.2f} m rms"
+                                  f"{'; turn from ' + str(len(set(heads) & model_keys)) + ' trusted headings' if len(set(heads) & model_keys) >= sfm.MIN_ANCHORS else ''}.")
+                if fit.used < 5:
+                    feedback.pushWarning("Fewer than 5 anchors: the placement can be a metre or more off at the ends of "
+                                         "the walk. Correct a few more photos, spread along it, for a firmer fit.")
+                if fit.left_out:
+                    feedback.pushWarning(f"{len(fit.left_out)} anchors disagreed with the rest and were not used: "
+                                         f"{', '.join(sorted(fit.left_out)[:10])}. Check their corrections.")
+                keep |= set(anchors) & model_keys
+                psd = max(ANCHORED_POSITION_SD, fit.rms_m)
+                for c in placed:
+                    h, p, r = c.angles()
+                    h = (h - true_north_offset(QgsPointXY(c.x, c.y), crs, crs, tctx)) % 360.0
+                    poses[sfm.match_key(c.name)] = (c.x, c.y, h, p, r, ANCHORED_HEADING_SD, psd, c)
+            else:
+                if use_anchors and n_anc:
+                    feedback.pushWarning(f"Only {n_anc} corrected photos (anchors) in the model; 3 are needed. Placing "
+                                         "from GPS, which may be off by several metres for the whole walk.")
+                gps = {k: (f.geometry().asPoint().x(), f.geometry().asPoint().y(), _num(f["z"]))
+                       for k, f in by_key.items()}
+                try:
+                    placed, fit = sfm.align(recon, gps)
+                except ValueError as e:
+                    failed.append(f"model {mi + 1} ({len(recon.cameras)} photos): {e}")
+                    continue
+                feedback.pushInfo(f"Placed from {fit.used} GPS positions: scale {fit.scale:.4g}, GPS fit "
+                                  f"{fit.rms_m:.1f} m rms, turn uncertainty {fit.heading_sd:.1f} deg (1 sd).")
+                if len(recons) > 1 and fit.heading_sd > MAX_GPS_TURN_SD:
+                    feedback.pushWarning(f"Model {mi + 1} is too short to turn reliably from GPS (+-{fit.heading_sd:.1f} deg): "
+                                         "its photos are left as they were. Correct 3 of them to anchor it.")
+                    continue
+                if fit.left_out:
+                    feedback.pushWarning(f"{len(fit.left_out)} photos' GPS disagreed with the rest and was not used "
+                                         f"to place the model: {', '.join(sorted(fit.left_out)[:10])}")
+                hsd = max(HEADING_SD["sfm"], fit.heading_sd)
+                psd = max(MIN_POSITION_SD, fit.rms_m / math.sqrt(fit.used))
+                for c in placed:
+                    h, p, r = c.angles()                # relative to grid north of the layer CRS
+                    h = (h - true_north_offset(QgsPointXY(c.x, c.y), crs, crs, tctx)) % 360.0
+                    poses[sfm.match_key(c.name)] = (c.x, c.y, h, p, r, hsd, psd, c)
+        for msg in failed:
+            feedback.pushWarning(f"Could not place {msg}")
+        if not poses:
+            raise QgsProcessingException("Could not place the model on the map: " + "; ".join(failed))
+
 
         fields = QgsFields(source.fields())
         for n, t in FIELDS:

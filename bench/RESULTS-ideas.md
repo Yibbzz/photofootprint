@@ -251,3 +251,24 @@ the street's far end). Position 2.1 -> 2.0 m (no gain); heading 1.8 deg, worse t
 (0.7). With this imagery, Claude is a heading aid for street views, not an anchor source. Anchors should come
 from the mesh auto-correct, photo-to-photo with the DSM, or a person clicking in the plugin. Sharper imagery
 (5-10 cm aerials, crisp LiDAR building outlines) might change this; untested.
+
+## 11. "Correct a photo set" end to end in QGIS on a real Mapillary phone walk (Reading)
+
+150 consecutive photos of one iPhone walk (Mapillary, CC BY-SA; 2048 px, about 3.8 m apart). The uploader's
+original GPS and compass were written into EXIF and imported with the plugin. Scored against Mapillary's own
+reconstruction, which is not ground truth: about 3 deg, and its positions are fitted to the same GPS.
+
+- COLMAP split the walk into 5 models of 50, 30-39, 19, 17 and 16 photos (at corners). The tool now places each
+  model on its own.
+- New rule: a smaller model placed from GPS with a turn vaguer than +-2 deg is left alone. Without it, short
+  models made headings worse than the compass (median 6.7, p90 26 deg). It also caught a broken model (scale off
+  3x, GPS fit 12.6 m).
+
+| run | photos updated | heading median (p90) | position median (p90) |
+|---|---|---|---|
+| phone as recorded | - | 8.5 deg | 2.2 m |
+| GPS only | 85 of 150 | 2.4 (5.1) deg | 1.7 (3.2) m |
+| 15 stand-in anchors (1 in 10) | 100 of 150 | 1.2 (4.8) deg | 0.6 (2.9) m |
+
+The stand-in anchors carry Mapillary's computed pose, so position against the same reference flatters the anchored
+run. Heading agreement is the more telling number. Coverage is limited by the walk splitting into pieces.
