@@ -186,3 +186,26 @@ egenioussBench, 40 photos, 22 given a gross compass error (bench/egen_helper_che
 
 Cost: only photos that fail the first try run four times (median 41 s per photo in this mix, half of them gross).
 Not yet tested on real phone gross errors.
+
+## 10. Automatic pipeline: structure from motion + GPS + DSM (egenioussBench, all 412 validation photos)
+
+COLMAP 4.2 (GPU SIFT, sequential matching with overlap 20, about 25 min): **all 412 photos in one model**, 217k
+points. Placed on the map with the plugin's importer.sfm.align (2D similarity to the phones' GPS, outliers left out).
+Scored against the ground truth (bench/sfm_score.py, sfm_dsm_fit.py, sfm_icp.py; tools/sfm_egen.sh):
+
+| placement | heading median (p90) | position median (p90) |
+|---|---|---|
+| phone compass and GPS as recorded | 1.6 (5.2) deg | 5.32 (7.06) m |
+| block fitted to the phones' GPS | 2.54 (2.87) | 4.68 (7.54) |
+| + DSM grid search for shift/turn | 0.29 (0.62) | 7.38 (8.79) |
+| + DSM 3D ICP, rigid | 0.80 (1.13) | 3.74 (5.24) |
+| *block fitted to the true positions (floor)* | | *0.12 (0.48)* |
+
+- The block's internal geometry is excellent: placed right, every photo would be within 0.12 m (median).
+- The phones' GPS here shares a common bias (fit residual 1.1 m, yet 4.7 m from the truth, scale 2.4 % off), so
+  averaging GPS cannot remove it.
+- The DSM fixes heading (0.3-0.8 deg), but not position. Even started from the true placement, ICP drifts 1.8 m
+  to a better-scoring fit: tree/car points and DSM-truth mismatch limit a pure DSM fit to about 2 m here.
+- Next: anchor the block on a few photos located precisely by another method (mesh or photo-to-photo with the DSM,
+  or points picked by Claude or a person). Fitting the block to 3-5 such anchors should approach the 0.12 m floor,
+  averaged over the anchors' own errors.
