@@ -272,3 +272,10 @@ reconstruction, which is not ground truth: about 3 deg, and its positions are fi
 
 The stand-in anchors carry Mapillary's computed pose, so position against the same reference flatters the anchored
 run. Heading agreement is the more telling number. Coverage is limited by the walk splitting into pieces.
+
+### Joining the pieces with looser COLMAP mapper thresholds: rejected
+
+Matching was already exhaustive. Looser mapper thresholds (abs_pose inliers 10, ratio 0.1, init inliers 30,
+min matches 8) grew the biggest model from 50 to 99 photos, but the joins were false. Anchor fit 5-12 m (was
+0.2-1 m), heading p90 150-180 deg, position median 6 m (was 0.6). Some photos were in two models. The default
+thresholds stay. Next idea: better matches (LightGlue) rather than looser acceptance.
