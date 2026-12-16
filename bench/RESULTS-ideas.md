@@ -162,3 +162,13 @@ within a degree. Recognising a specific building corner across views was much ro
 but the result was still 8 deg off. Caveats: a small sample, 8 of 10 on one street, and those 8 started within 5 deg.
 Only single points were picked, so positions were not corrected. A useful fallback for photos looking along a street.
 It is not a general solution, and it costs several image views per photo.
+
+## 8. Moving phone positions out of buildings (bench/egen_unbuild.py): no gain
+
+A building cell is DSM > ground + 2.5 m and smooth (3x3 sd < ROUGH; ground = 25 m moving minimum of the DSM).
+A photo inside a building moves to the nearest open cell within 15 m. On 412 egenioussBench Android positions
+(median error 5.3 m), only 4-9 positions were inside a building. Moving them made 4 worse and at most 2 better.
+Phone position errors here run mostly along the street, not into buildings. Nearest open ground is often not where
+the photographer stood. On a real portrait walk in Reading, 22 of 95 positions were over something taller than
+2.5 m (buildings or street trees; no building outlines to separate them). Wrong-side-of-the-road and along-street
+errors need evidence from the photo: 5+ points, photo-to-photo with an elevation model, or structure from motion.
