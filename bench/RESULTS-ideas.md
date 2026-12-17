@@ -486,4 +486,31 @@ Car-mounted fisheye cameras with centimetre poses. World frame to UTM by a 2D si
 exactly on the real houses, so the geometry is right and the data is the problem. Drive 0010 (167 buildings, a
 median 9 in view; residual 0.69 m, camera 1.62 m above ground) is used instead. Fisheye images are reprojected
 exactly (MEI model) to 640x480 90 deg perspective views tilted up 15 deg; 2018 views, 80 % with at least 30 facade
-points. Displaced-segment depth-block fits: [PENDING].
+points. Displaced-segment depth-block fits (tools/kitti_depthblock.py): 30 segments of about 120 m, each displaced
+5 times by a random turn U(-3, 3) deg and shift U(2, 6) m, then fitted (150 fits):
+
+| | position median (p90) | heading median (p90) | within 1 m / 2 m |
+|---|---|---|---|
+| displaced start | 3.91 m | (up to 3 deg) | |
+| after depth block fit | 2.56 (11.86) m | 1.08 (6.03) deg | 7 / 23 % |
+
+Improved 55 % of fits, worsened 45 %. Per segment the result is consistent across starts (segment medians 0.2-15 m):
+segments with continuous facades close to the road come back to 0.2-1.2 m, open stretches fail. Without any
+displacement the fit still moves the block 2.7 m (median) and the true pose never scores best. Diagnosis: at the
+true pose only 13 % of facade points lie within 0.5 m of a LoD2 wall (best depth scale 1.05-1.1, the same for both
+cameras; a global turn/shift of the whole drive gains nothing, so the georeference is right). A top view shows the
+points tracing the right walls and corners but spread 1-3 m in depth, plus clutter (parked cars, trees) labelled as
+building: monocular depth on reprojected car fisheye views is much looser than on the phone photos.
+
+Trust signals against the true error (rank correlation over 150 fits): peak ratio (best vs best > 3 m away) -0.57,
+score +0.59, number of facade points -0.66, gain over the start -0.50, split-half shift +0.47; held-out gain -0.08
+(useless). Accepting fits with peak ratio > 0.05 (33 %) and keeping the start otherwise: median 2.88 m (p90 5.15)
+against 3.91 m; accepted fits median 2.01 m, rejected 4.70 m. Score < 0.8 accepts 7 % at 0.93 m. A real trust
+signal exists, but it is weak and the accepted fits are not yet reliable.
+
+### Facade depth on Duesseldorf (tools/site_depthblock.py)
+Same per-piece pattern as silhouettes: heading against Mapillary 57.5->49.0, 3.64->3.01, 1.84->6.69, 14.09->5.59,
+2.11->4.85 deg (overall 4.52 -> 5.44). Piece 0 has no facade points near any building (score 2.0 everywhere: no
+evidence). Here the held-out gain separates the pieces: positive for the two improved (+0.135, +0.316), zero or
+negative for the other three; applying only those: heading 4.52 -> 3.41 deg (p90 49 -> 49). On KITTI the held-out
+gain does not predict error, so this is not a rule.
