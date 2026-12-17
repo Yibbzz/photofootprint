@@ -516,3 +516,23 @@ Same per-piece pattern as silhouettes: heading against Mapillary 57.5->49.0, 3.6
 evidence). Here the held-out gain separates the pieces: positive for the two improved (+0.135, +0.316), zero or
 negative for the other three; applying only those: heading 4.52 -> 3.41 deg (p90 49 -> 49). On KITTI the held-out
 gain does not predict error, so this is not a rule.
+
+### LoD2 as a check on false joins (bench/egen_foldcheck.py; after Heinly et al.'s conflicting observations)
+The correctly placed egenioussBench block (412 photos, facade depth, 40 points per photo) has a leg of 20 or 40
+consecutive photos folded (turned about its first camera), at 5 places along the walk. Per 20-photo window: the
+window's facade-depth score, and the gain of its best local turn (+-180 deg, 5 deg steps) and shift (+-8 m).
+Thresholds = 95th percentile over the 40 windows of the unfolded block (5 % false alarms): score 1.75, gain 0.43
+(unfolded gain median 0.07). Walk: 0.35 m per photo, so a 20-photo leg is about 7 m.
+
+| leg | fold 5 deg | 10 | 20 | 45 | 90 | 180 |
+|---|---|---|---|---|---|---|
+| 20 photos, flagged by window score | 20 % | 0 | 80 | 100 | 60 | 100 |
+| 20 photos, flagged by local gain | **100 %** | **100** | **100** | **100** | **80** | **100** |
+| 40 photos, flagged by window score | 0 % | 100 | 80 | 80 | 40 | 100 |
+| 40 photos, flagged by local gain | **100 %** | **100** | **100** | **100** | **80** | **100** |
+
+The local-gain check flags 80-100 % of folds from 5 deg up, at 5 % false alarms; the raw score is unreliable
+(a fold can land facades on other walls). Caveats: 5 positions per case; the test window is centred on the folded
+leg (a sliding window overlaps it only partly); and it needs facade depth as good as these phone photos (55 % of
+points on walls, against 13 % on KITTI). Untested on a real false join: the folded Mapillary models are in Reading,
+which has no LoD2.

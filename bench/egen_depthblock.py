@@ -70,8 +70,8 @@ DI = (np.clip((vv / 4).astype(int), 0, 319), np.clip((uu / 4).astype(int), 0, 23
 rng = np.random.default_rng(0)
 cam_xy, offsets = [], []
 t0 = time.time()
-true_xy = []
-for c in fit:
+true_xy = []; pid = []
+for ci, c in enumerate(fit):
     name = os.path.basename(c.name)
     im = cv2.imread(f"{Q}/val/{name}")
     im = cv2.resize(im, (960, 1280), interpolation=cv2.INTER_AREA) if im.shape[1] != 960 else im
@@ -88,9 +88,9 @@ for c in fit:
         Pw = Pw[rng.choice(len(Pw), PTS, replace=False)]
     g = poses[sfm.match_key(c.name)]["gt"]
     for o_ in Pw:
-        cam_xy.append((c.x, c.y)); offsets.append(o_); true_xy.append((g["x"], g["y"], wrap(g["heading"] - c.angles()[0])))
+        cam_xy.append((c.x, c.y)); offsets.append(o_); pid.append(ci); true_xy.append((g["x"], g["y"], wrap(g["heading"] - c.angles()[0])))
 cam_xy, offsets = np.array(cam_xy), np.array(offsets)
-true_xy = np.array(true_xy)
+true_xy = np.array(true_xy); pid = np.array(pid)
 if os.environ.get("ONWALL"):
     # facade points placed from the surveyed camera positions, offsets turned by each photo's true heading error
     P = np.array([true_xy[i, :2] + rotm(true_xy[i, 2]) @ offsets[i] for i in range(len(offsets))])
