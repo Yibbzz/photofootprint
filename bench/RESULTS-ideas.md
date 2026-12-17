@@ -536,3 +536,18 @@ The local-gain check flags 80-100 % of folds from 5 deg up, at 5 % false alarms;
 leg (a sliding window overlaps it only partly); and it needs facade depth as good as these phone photos (55 % of
 points on walls, against 13 % on KITTI). Untested on a real false join: the folded Mapillary models are in Reading,
 which has no LoD2.
+
+### Building corners as single-photo evidence (bench/egen_corners.py)
+Photos levelled with the phone's pitch/roll so world verticals are image columns; long near-vertical LSD segments on
+building pixels give edge bearings; LoD2 footprint corners (turn > 20 deg) and party-wall joins visible from the
+candidate (3-50 m, not behind a footprint) give predicted bearings; score = share of predicted corners with an edge
+within SIG. Added to the single-photo ranking (weight tuned on 40 validation photos, reported on the other 372):
+
+| ranking | median | 0.5 m,2 deg / 2 m,5 deg / 5 m,10 deg |
+|---|---|---|
+| silhouette + depth + prior | 2.60 m | 6 / 41 / 82 % |
+| + corners, edges >= 20 % of image height, SIG 0.8 deg (3 edges per photo) | 2.49 m | 8 / 42 / 83 % |
+| + corners, edges >= 10 %, SIG 1.5 deg (13 edges per photo) | 2.41 m | 9 / 44 / 79 % |
+
+A small gain, not the step to the mesh baselines (19 / 67 / 76 %): long building edges are few (half the photos show
+fewer than 3), and shorter edges admit window frames and drainpipes, which cost robustness at 5 m.
