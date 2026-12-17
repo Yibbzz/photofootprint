@@ -62,3 +62,18 @@ for s in np.arange(0.94, 1.0601, 0.005):
             best = (float(scs[j]), float(s), float(r), float(GX[j]), float(GY[j]))
 ep = ev_s(best[2], best[3], best[4], best[1])
 print(f"LoD2 depth fit with scale: scale {best[1]:.3f}, turn {best[2]:+.2f}, score {best[0]:.4f} -> position median {np.median(ep):.2f} p90 {np.percentile(ep, 90):.2f} m, within 1 m {np.mean(ep < 1) * 100:.0f} %")
+# joint: block scale s (camera positions about C0) and depth scale k (facade offsets)
+res = []
+for k in (1.0, 1.05, 1.1):
+    bestk = (np.inf,)
+    for s in np.arange(0.97, 1.0601, 0.005):
+        cx = C0 + s * (cam_xy - C0)
+        for r in np.arange(b[1] - 0.5, b[1] + 0.51, 0.1):
+            Rm = rotm(r); base = (Rm @ (cx - C0).T).T + C0 + k * (Rm @ offsets.T).T
+            GX, GY = np.meshgrid(np.arange(b[2] - 1, b[2] + 1.01, 0.1), np.arange(b[3] - 1, b[3] + 1.01, 0.1)); GX, GY = GX.ravel(), GY.ravel()
+            scs = np.array([dfield(base[:, 0] + gx, base[:, 1] + gy).mean() for gx, gy in zip(GX, GY)])
+            j = int(np.argmin(scs))
+            if scs[j] < bestk[0]:
+                bestk = (float(scs[j]), float(s), float(r), float(GX[j]), float(GY[j]))
+    ep = ev_s(bestk[2], bestk[3], bestk[4], bestk[1])
+    print(f"depth scale {k:.2f}: block scale {bestk[1]:.3f}, score {bestk[0]:.4f} -> position median {np.median(ep):.2f} p90 {np.percentile(ep, 90):.2f} m, within 1 m {np.mean(ep < 1) * 100:.0f} %", flush=True)

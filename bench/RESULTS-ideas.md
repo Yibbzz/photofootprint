@@ -576,3 +576,6 @@ at the egenioussBench threshold; AUC 0.35. No evidence either way: every window 
 egenioussBench), also the correct COLMAP pieces. The walk crosses an open square (opera forecourt; trees, a
 cantilevered theatre, distant buildings), so few facade points fall near any LoD2 wall. Rule for the tool: a
 window scoring near the cap means "cannot check", not "passed".
+Is the scale overshoot depth bias? No: fitting with depth stretched by 5 / 10 % lowers the block scale only to
+1.035 / 1.030 but worsens the score (0.723 -> 0.735 / 0.753) and the result (0.50 -> 0.72 / 0.95 m). Depth as
+measured is best; the overshoot has another cause.
