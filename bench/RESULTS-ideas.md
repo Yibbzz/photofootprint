@@ -432,7 +432,11 @@ GPS, so they cannot calibrate any of these; KITTI-360 (centimetre poses) is used
 150 photos (2026, motorola), 5 COLMAP pieces (25/70/37/16/17), 4 LoD2 tiles. 2.5D silhouettes: heading against
 Mapillary 4.52 -> 5.12 deg; per piece 57.5->50.3, 3.64->2.95, 1.84->4.19, 14.09->7.69, 2.11->5.95 deg. Split halves
 rejected all pieces. Inconclusive: the reference shares the GPS, and the first piece is a bad reconstruction. 3D
-renderer rerun: [PENDING].
+renderer (20 photos per piece): heading 4.52 -> 5.52 deg; per piece 57.5->49.5, 3.64->2.82, 1.84->4.99, 14.09->6.89,
+2.11->5.95 deg. Same pattern as 2.5D: pieces with bad GPS headings (0, 3) are improved, pieces that were already
+good (2, 4) are made worse by turns of 4-8 deg; the held-out check rejected only piece 0 (negative gain) and passed
+the two made worse. Lower agreement scores than egenioussBench (0.51-0.80 vs 0.94): Mapillary photos are wide,
+cluttered and tree-lined. Negative for now; truth is too weak to say more.
 
 ### Facade depth instead of silhouettes (bench/egen_depthblock.py)
 Metric3D v2 (ViT-small) metric depth at SegFormer building pixels, lifted with each photo's block rotation, gives
