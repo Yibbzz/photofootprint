@@ -567,3 +567,12 @@ points are metric, so the city model can fit scale too:
 
 Fitted scale 1.040 against the true 1.024 (overshoot; the p90 rises slightly). Better than 13 mesh anchors (0.58 m)
 with open data only. Tested on this site only.
+
+### Real fold, Bonn (Mapillary 2014 Samsung walk, 144 photos, out and back; NRW LoD2; tools/bonn_fold.sh)
+COLMAP defaults: two pieces of 68 and 67 photos (the legs kept apart), heading against Mapillary 0.3 and 8.3 deg.
+LightGlue (all pairs) + COLMAP mapper: one 143-photo model, folded: photos 0-74 off by 138-151 deg, the rest 13 deg.
+Fold check (20-photo windows, facade depth, tools/site_foldcheck.py): folded windows flagged 25 %, good windows 8 %
+at the egenioussBench threshold; AUC 0.35. No evidence either way: every window scores 1.7-2.0 (cap 2.0; 0.69 on
+egenioussBench), also the correct COLMAP pieces. The walk crosses an open square (opera forecourt; trees, a
+cantilevered theatre, distant buildings), so few facade points fall near any LoD2 wall. Rule for the tool: a
+window scoring near the cap means "cannot check", not "passed".
