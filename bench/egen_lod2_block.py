@@ -116,7 +116,7 @@ def table(L, x0, y0, offs):
 
 def block_search(tabs, offs, rots, sxs, sys_):
     """tabs[i]: (photo xy, grid centre xy, table). Returns best (rot deg, sx, sy, score)."""
-    best = (-1, 0, 0, 0)
+    best = (-1, 0, 0, 0); env = np.full((len(sxs), len(sys_)), -np.inf)
     step = offs[1] - offs[0]
     for rot in rots:
         phi = -math.radians(rot)                      # heading turns clockwise; positions turn by -rot (math sense)
@@ -136,9 +136,17 @@ def block_search(tabs, offs, rots, sxs, sys_):
             val = (S[ix, iy] * (1 - wx) * (1 - wy) + S[ix + 1, iy] * wx * (1 - wy) + S[ix, iy + 1] * (1 - wx) * wy
                    + S[ix + 1, iy + 1] * wx * wy)
             tot += np.where(inside, val, 0.0)
+        env = np.maximum(env, tot)
         j = np.unravel_index(tot.argmax(), tot.shape)
         if tot[j] > best[0]:
             best = (float(tot[j]), rot, float(sxs[j[0]]), float(sys_[j[1]]))
+    # trust check: the best pose more than 3 m away in shift (any turn), and whether the answer sits on the search edge
+    X, Y = np.meshgrid(sxs, sys_, indexing='ij')
+    far = np.hypot(X - best[2], Y - best[3]) > 3.0
+    rival = float(env[far].max()) if far.any() else -1.0
+    edge = (min(abs(best[2] - sxs[0]), abs(best[2] - sxs[-1]), abs(best[3] - sys_[0]), abs(best[3] - sys_[-1])) < 0.6
+            or min(abs(best[1] - rots[0]), abs(best[1] - rots[-1])) < 0.3)
+    block_search.trust = dict(margin=(best[0] - rival) / max(1, len(tabs)), edge=bool(edge))
     return best
 
 
@@ -153,6 +161,14 @@ for k, c in enumerate(fit):
 sh1 = np.arange(-9, 9 + 1e-9, 0.25)
 s1, rot1, sx1, sy1 = block_search(tabs, offs1, np.arange(-6, 6 + 1e-9, 0.2), sh1, sh1)
 print(f'coarse: turn {rot1:+.1f} deg, shift ({sx1:+.2f}, {sy1:+.2f}) m, score {s1 / len(fit):.4f}', flush=True)
+trust1 = dict(block_search.trust)
+# split-half check: fit even- and odd-indexed photos alone; trust when the halves agree
+hA = block_search(tabs[0::2], offs1, np.arange(-6, 6 + 1e-9, 0.2), sh1, sh1)
+hB = block_search(tabs[1::2], offs1, np.arange(-6, 6 + 1e-9, 0.2), sh1, sh1)
+trust1.update(half_turn=abs(hA[1] - hB[1]), half_shift=float(np.hypot(hA[2] - hB[2], hA[3] - hB[3])))
+trust1['ok'] = (not trust1['edge']) and trust1['half_turn'] <= 1.0 and trust1['half_shift'] <= 1.5
+print(f"split halves: turns {hA[1]:+.1f} / {hB[1]:+.1f} deg, shifts ({hA[2]:+.2f}, {hA[3]:+.2f}) / ({hB[2]:+.2f}, {hB[3]:+.2f}) m -> trusted {trust1['ok']}", flush=True)
+print(f"trust: margin {trust1['margin']:.4f} per photo over the best pose >3 m away, on search edge: {trust1['edge']}", flush=True)
 
 
 def moved(c, rot, sx, sy):
@@ -187,5 +203,5 @@ for name, args in (('GPS only', (False,)), ('GPS + LoD2 coarse', (True, rot1, sx
                      pos_med=float(np.median(ep)), pos_p90=float(np.percentile(ep, 90)), within1=float(np.mean(ep < 1)))
     print(f'{name:18s}: heading median {np.median(eh):.2f} p90 {np.percentile(eh, 90):.2f} deg | position median '
           f'{np.median(ep):.2f} p90 {np.percentile(ep, 90):.2f} m | within 1 m {np.mean(ep < 1):.0%}')
-res['correction'] = dict(turn=rot, shift=[sx, sy], nfit=len(fit))
+res['correction'] = dict(turn=rot1, shift=[sx1, sy1], nfit=len(fit), trust=trust1)
 json.dump(res, open(out, 'w'), indent=1)
