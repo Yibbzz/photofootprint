@@ -35,9 +35,14 @@ DIST = np.array([0.0920696, -0.1442057, 0.00071974, 0.00030026, 0.0911841])   # 
 S = 0.5
 cam = PinholeCamera(480, 640, K[0, 0] * S, K[0, 2] * S, K[1, 2] * S)
 
-if MATCHER == 'roma':
+if MATCHER in ('roma', 'minima'):
     from romatch import roma_outdoor
-    roma = roma_outdoor(device=dev, coarse_res=420, upsample_res=(640, 480), use_custom_corr=False)
+    _w = None
+    if MATCHER == 'minima':   # MINIMA-RoMa: RoMa trained on synthetic cross-modal pairs (Ren et al.)
+        _w = torch.load(os.path.expanduser('~/opt/minima/MINIMA/weights/minima_roma.pth'), map_location='cpu', weights_only=False)
+        _w = _w.get('state_dict', _w)
+    try: roma = roma_outdoor(device=dev, weights=_w, coarse_res=420, upsample_res=(640, 480), use_custom_corr=False)
+    except TypeError: roma = roma_outdoor(device=dev, weights=_w, coarse_res=420, upsample_res=(640, 480))   # MINIMA's older fork
 else:
     from lightglue import LightGlue, ALIKED
     from lightglue.utils import rbd
@@ -46,7 +51,7 @@ else:
 
 def match(a, b):   # a, b: HxWx3 uint8
     with torch.no_grad():
-        if MATCHER == 'roma':
+        if MATCHER in ('roma', 'minima'):
             warp, cert = roma.match(Image.fromarray(a), Image.fromarray(b), device=dev)
             m, c = roma.sample(warp, cert, num=1500)
             ka, kb = roma.to_pixel_coordinates(m, a.shape[0], a.shape[1], b.shape[0], b.shape[1])
@@ -78,6 +83,13 @@ if TEXTURED:
     scene = MeshScene(os.path.join(E, 'meshes'), os.path.join(os.path.dirname(dsm_p), 'meshcache'), dev)
 
 
+LOD2 = os.environ.get('LOD2')   # glob of CityGML LoD2 tiles: textureless shaded render (bench.lod2render)
+if LOD2:
+    import glob as _glob
+    from bench.lod2render import LoD2Scene
+    _rows = [r for r in json.load(open(poses_p)) if 'android' in r]
+    scene = LoD2Scene(sorted(_glob.glob(os.path.expanduser(LOD2))), (np.mean([r['android']['x'] for r in _rows]),
+                      np.mean([r['android']['y'] for r in _rows])), dev)
 DRAPED = os.environ.get('DRAPED', '0') == '1'
 if DRAPED:   # aerial-style orthophoto draped over the DSM (bench.egen_ortho)
     _o = gdal.Open(os.path.join(os.path.dirname(dsm_p), 'ortho.tif'))
@@ -86,7 +98,7 @@ if DRAPED:   # aerial-style orthophoto draped over the DSM (bench.egen_ortho)
 
 def view(win, pose, seed):
     """(image HxWx3 uint8, hit HxWx3): textured mesh splats, orthophoto-draped DSM, or the untextured DSM."""
-    if TEXTURED:
+    if TEXTURED or LOD2:
         return scene.render(cam, pose)
     rr = render(win, cam, pose, seed=seed)
     if DRAPED:
