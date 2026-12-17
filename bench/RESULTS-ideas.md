@@ -403,3 +403,83 @@ which marks an unreliable fit (sparse roof returns, short pieces). Mapillary's p
 so the position column cannot judge a correction away from GPS; the heading column shows little gain. The LoD2
 result does not carry over to this UK lidar.
 
+
+## 15. LoD2 follow-ups: trust checks, a fair 3D renderer, facade depth, single photos (2026-12-17)
+
+### Labelling bug and the 3D renderer
+The portable silhouette fit (tools/site_block.py, tools/mly_lidar_block.py) assumed 2048x1536 landscape photos;
+egenioussBench photos are 960x1280 portrait, so labels were mis-scaled. Fixed (real size and orientation). As a
+control on egenioussBench (412 photos, fit on 40): 2.5D silhouettes from a roof-height grid 8.18 m before the fix,
+1.71 m / 0.14 deg after; full 3D LoD2 wall and roof panoramas (now in site_block, RENDER=3d) 0.91 m (p90 1.72) /
+0.16 deg, close to bench/egen_lod2_block.py (0.79 m). Rendering is parallel over 10 processes (same results,
+56 s instead of 275 s for 4 photos). The 2.5D grid loses about 0.8 m; the 3D model is needed.
+
+### Trust checks: none can be judged without real truth
+A fit can be wrong (Reading lidar pieces pushed to the search edge). Tried, per piece:
+
+| check | rule | outcome |
+|---|---|---|
+| score margin | best vs best pose > 3 m away | useless: the good egenioussBench fit has margin 0.008, bad Reading pieces 0.02-0.03 |
+| search edge | correction at the search limit | flags Reading pieces 1 and 3; piece 3 was in fact the biggest improvement (7.7 -> 1.8 deg) |
+| plausibility | turn <= max(3 deg, 3 x GPS heading sd) | rejected helpful pieces; dropped |
+| split halves | odd/even photos fitted separately agree (1 deg, 1.5 m) | passed egenioussBench 3D; rejected the 2.5D egenioussBench gain and passed biased Reading pieces |
+| held-out gain | correction fitted on one half improves the other half's score over GPS | passed every piece everywhere (+0.04 to +0.19), including Reading piece 2, made worse (1.6 -> 5.0 deg against Mapillary) |
+
+Score-based checks reward agreement with the model, not with the truth. Mapillary references come from the same
+GPS, so they cannot calibrate any of these; KITTI-360 (centimetre poses) is used for that below.
+
+### A second LoD2 site: Duesseldorf (NRW open LoD2), Mapillary phone walk
+150 photos (2026, motorola), 5 COLMAP pieces (25/70/37/16/17), 4 LoD2 tiles. 2.5D silhouettes: heading against
+Mapillary 4.52 -> 5.12 deg; per piece 57.5->50.3, 3.64->2.95, 1.84->4.19, 14.09->7.69, 2.11->5.95 deg. Split halves
+rejected all pieces. Inconclusive: the reference shares the GPS, and the first piece is a bad reconstruction. 3D
+renderer rerun: [PENDING].
+
+### Facade depth instead of silhouettes (bench/egen_depthblock.py)
+Metric3D v2 (ViT-small) metric depth at SegFormer building pixels, lifted with each photo's block rotation, gives
+facade points; one turn + shift of the block is searched so they fall on the LoD2 outer walls (footprints filled,
+mean truncated distance to the outline, points deep inside a building count as misses). No rendering: lookups.
+
+| placement (412 photos, surveyed truth) | heading median (p90) | position median (p90) | within 1 m | search |
+|---|---|---|---|---|
+| SfM block on GPS | 2.54 (2.87) deg | 4.68 (7.54) m | 0 % | |
+| + LoD2 silhouettes (bench/egen_lod2_block.py, 40 photos) | 0.34 (0.67) | 0.79 (1.99) | 61 % | ~40 min |
+| **+ LoD2 facade depth, 40 photos** | **0.20 (0.58)** | **0.92 (1.73)** | 55 % | **2 s** |
+| **+ LoD2 facade depth, all 412 photos** | **0.20 (0.58)** | **0.82 (1.86)** | 58 % | 26 s (+73 s labels) |
+
+The two cues are independent and agree on the correction (turn -2.7 vs -2.2 deg, shift (-2.2, -4.0) vs
+(-1.75, -4.0) m). Same accuracy, about a thousand times faster: practical in the plugin, and every photo can be used.
+
+### One photo at a time (bench/egen_single.py): silhouettes + facade depth
+Per photo: depth score on the footprint distance field over +-12 m / +-15 deg (coarse 0.5 m / 1 deg), 20 distinct
+candidates refined, silhouette score on each; pick = silhouette - w_d x depth - w_p x (distance from GPS / 5 m)^2.
+Weights tuned on 40 validation photos (w_d 0.5, w_p 0.02), reported on the other 372. Compass bias (-105.6 deg, a
+known magnetometer fault, per the benchmark README) measured on validation.
+
+| placement (372 held-out validation photos) | position median (p90) | heading median | 0.5 m,2 deg / 2 m,5 deg / 5 m,10 deg |
+|---|---|---|---|
+| phone | 5.32 (7.06) m | 1.60 deg | 0 / 3 / 38 % |
+| depth only | 3.00 (15.1) | 0.90 | 8 / 38 / 63 % |
+| silhouette + depth, untuned | 2.41 (10.2) | 0.90 | 8 / 43 / 71 % |
+| **silhouette + depth + GPS prior, tuned** | **2.60 (5.98)** | **0.90** | **6 / 41 / 82 %** |
+| closest of the 20 candidates (oracle) | 0.63 | | 95 % within 2 m |
+
+The right pose is almost always among the candidates, but the scores cannot rank candidates a few metres apart
+along the street (facades parallel to the view fix the cross-street position, sd 0.7 m, not the along-street,
+sd 1.5 m). A learned ranker (logistic, 9 features, cross-validated halves) did not help (2.0-3.5 m). Earlier
+diagnostics: depth scale is right (about 1.05), phone vs true pitch/roll makes no difference, GroundSurface and
+roof footprints give the same field.
+
+Official benchmark scorer (scripts/eval.py) on all 412 validation photos, full 6-DoF (height = DGM1 + 1.57 m, the
+median validation camera height; pitch and roll from the phone): **2.64 m / 1.82 deg median, 4.1 / 40.5 / 81.1 %**;
+the phone poses score 5.32 m / 105.6 deg, 0 / 0 / 0 %. The benchmark's mesh baselines (test split, published):
+0.89-0.97 m, 19 / 67-69 / 76-79 %. A test-split file (42 poses; one photo with too little building falls back to
+the phone) is in ~/pf-data/egenious; not submitted (the author's decision; the stated deadline was November 2026).
+
+### KITTI-360 as centimetre truth (Karlsruhe, LGL BW LoD2, dl-de/by-2-0)
+Car-mounted fisheye cameras with centimetre poses. World frame to UTM by a 2D similarity on the OXTS GPS track
+(drive 0003: residual 0.14 m median, camera 2.2 m above LoD2 ground). Drive 0003 has almost no buildings (7 in the
+3D boxes; frames of fields): an undisplaced fit still moved the block 2.2 and 8.9 m. Overlays show the LoD2 render
+exactly on the real houses, so the geometry is right and the data is the problem. Drive 0010 (167 buildings, a
+median 9 in view; residual 0.69 m, camera 1.62 m above ground) is used instead. Fisheye images are reprojected
+exactly (MEI model) to 640x480 90 deg perspective views tilted up 15 deg; 2018 views, 80 % with at least 30 facade
+points. Displaced-segment depth-block fits: [PENDING].
