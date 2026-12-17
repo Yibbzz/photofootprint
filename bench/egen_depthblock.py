@@ -51,6 +51,10 @@ def dfield(px, py):
     return np.where(ok, D[np.clip(i, 0, D.shape[0] - 1), np.clip(j, 0, D.shape[1] - 1)], TRUNC)
 
 
+def rotm(deg):
+    phi = -math.radians(deg); return np.array([[math.cos(phi), -math.sin(phi)], [math.sin(phi), math.cos(phi)]])
+
+
 # facade points per photo, as world offsets from its camera at the block pose
 import torch
 from transformers import SegformerForSemanticSegmentation, SegformerImageProcessor
@@ -66,6 +70,7 @@ DI = (np.clip((vv / 4).astype(int), 0, 319), np.clip((uu / 4).astype(int), 0, 23
 rng = np.random.default_rng(0)
 cam_xy, offsets = [], []
 t0 = time.time()
+true_xy = []
 for c in fit:
     name = os.path.basename(c.name)
     im = cv2.imread(f"{Q}/val/{name}")
@@ -81,14 +86,20 @@ for c in fit:
     Pw = Pw[ok][:, :2]
     if len(Pw) > PTS:
         Pw = Pw[rng.choice(len(Pw), PTS, replace=False)]
+    g = poses[sfm.match_key(c.name)]["gt"]
     for o_ in Pw:
-        cam_xy.append((c.x, c.y)); offsets.append(o_)
+        cam_xy.append((c.x, c.y)); offsets.append(o_); true_xy.append((g["x"], g["y"], wrap(g["heading"] - c.angles()[0])))
 cam_xy, offsets = np.array(cam_xy), np.array(offsets)
+true_xy = np.array(true_xy)
+if os.environ.get("ONWALL"):
+    # facade points placed from the surveyed camera positions, offsets turned by each photo's true heading error
+    P = np.array([true_xy[i, :2] + rotm(true_xy[i, 2]) @ offsets[i] for i in range(len(offsets))])
+    d = dfield(P[:, 0], P[:, 1]); dist = np.linalg.norm(offsets, axis=1)
+    for sc_ in (0.9, 1.0, 1.05, 1.1):
+        Ps = np.array([true_xy[i, :2] + sc_ * (rotm(true_xy[i, 2]) @ offsets[i]) for i in range(len(offsets))])
+        print(f"at truth, depth scale {sc_}: on wall (<0.5 m) {np.mean(dfield(Ps[:, 0], Ps[:, 1]) < 0.5) * 100:.0f} %", flush=True)
+    print(f"point distance median {np.median(dist):.1f} m; mean truncated distance at truth {d.mean():.3f}", flush=True)
 print(f"{len(offsets)} facade points from {len(fit)} photos ({time.time() - t0:.0f} s)", flush=True)
-
-
-def rotm(deg):
-    phi = -math.radians(deg); return np.array([[math.cos(phi), -math.sin(phi)], [math.sin(phi), math.cos(phi)]])
 
 
 def search(rots, sxs, sys_):

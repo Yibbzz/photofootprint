@@ -500,7 +500,9 @@ displacement the fit still moves the block 2.7 m (median) and the true pose neve
 true pose only 13 % of facade points lie within 0.5 m of a LoD2 wall (best depth scale 1.05-1.1, the same for both
 cameras; a global turn/shift of the whole drive gains nothing, so the georeference is right). A top view shows the
 points tracing the right walls and corners but spread 1-3 m in depth, plus clutter (parked cars, trees) labelled as
-building: monocular depth on reprojected car fisheye views is much looser than on the phone photos.
+building: monocular depth on reprojected car fisheye views is much looser than on the phone photos. Same check on
+egenioussBench (80 photos, points placed from the surveyed poses; bench/egen_depthblock.py, ONWALL=1): 55 % of
+facade points within 0.5 m of a wall (57 % at scale 1.05), points 9.9 m away (median) against 15.3 m on KITTI.
 
 Trust signals against the true error (rank correlation over 150 fits): peak ratio (best vs best > 3 m away) -0.57,
 score +0.59, number of facade points -0.66, gain over the start -0.50, split-half shift +0.47; held-out gain -0.08
