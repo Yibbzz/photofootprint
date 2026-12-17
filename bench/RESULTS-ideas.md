@@ -551,3 +551,19 @@ within SIG. Added to the single-photo ranking (weight tuned on 40 validation pho
 
 A small gain, not the step to the mesh baselines (19 / 67 / 76 %): long building edges are few (half the photos show
 fewer than 3), and shorter edges admit window frames and drainpipes, which cost robustness at 5 m.
+
+### Why the LoD2 block stops at 0.8 m: scale (bench/egen_depthdiag.py)
+The facade-depth fit lands 0.14 m and 0.3 deg from the turn + shift that best fits the surveyed truth, and that best
+rigid correction itself gives 0.79 m (p90 1.76): the fit is at the ceiling of a turn + shift. With scale, the truth
+fit gives 0.12 m (scale 1.0244: the GPS-placed block is 2.4 % too small; block radius median 36 m, max 87 m). Depth
+points are metric, so the city model can fit scale too:
+
+| placement (412 photos, no anchors) | position median (p90) | within 1 m |
+|---|---|---|
+| LoD2 facade depth, turn + shift | 0.82 (1.86) m | 58 % |
+| best turn + shift to truth (ceiling) | 0.79 (1.76) | |
+| **LoD2 facade depth, turn + shift + scale** | **0.50 (2.02)** | **70 %** |
+| best turn + shift + scale to truth (floor) | 0.12 | |
+
+Fitted scale 1.040 against the true 1.024 (overshoot; the p90 rises slightly). Better than 13 mesh anchors (0.58 m)
+with open data only. Tested on this site only.
