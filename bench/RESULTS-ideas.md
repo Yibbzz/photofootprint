@@ -579,3 +579,61 @@ window scoring near the cap means "cannot check", not "passed".
 Is the scale overshoot depth bias? No: fitting with depth stretched by 5 / 10 % lowers the block scale only to
 1.035 / 1.030 but worsens the score (0.723 -> 0.735 / 0.753) and the result (0.50 -> 0.72 / 0.95 m). Depth as
 measured is best; the overshoot has another cause.
+
+### LaMAR, Zurich old town: phone tracking as the block (tools/lamar_*.py, 2026-12-17)
+
+Data: LaMAR LIN (Sarlin et al., ECCV 2022; CC BY-SA 4.0, ETH Zurich / Microsoft), kept in ~/pf-data/lamar.
+City model: swissBUILDINGS3D 3.0 tile 1091-41 (© swisstopo), clipped to 700 m around the Lindenhof.
+
+**Georeference** (tools/lamar_align.py). The phones' GPS in LIN is Wi-Fi positioning (sigma 65 m) and cannot place the
+local frame (residual about 50 m). Instead, the NavVis session's simplified lidar mesh (4.8 GB, fetched by HTTP range
+reads from the 21 GB zip; its alignment_global is the identity, so it is in the benchmark frame) was fitted to the
+city-model walls: vertical cells (0.25 m, z span > 2.5 m) against model wall segments; FFT correlation over all turns
+(1°) and shifts (0.5 m), then a 0.1 m truncated-distance refinement.
+
+| | turn | E | N | wall cells within 1 m |
+|---|---|---|---|---|
+| whole scan | 346.38° | 2683270.24 | 1247359.44 | 63 % (median 0.60 m) |
+| west half, own global search | 346.50° | 2683270.36 | 1247359.52 | 61 % |
+| east half, own global search | 346.40° | 2683270.21 | 1247359.43 | 64 % |
+
+Peak: 0.614 against 0.540 for the best other solution. dz = +412.6 m (street level near model bases). Mapping
+cameras inside footprints: 1.6 %. Truth good to roughly 0.2-0.4 m in the city-model frame; circular in that the
+same model is the method's reference (disclosed in Paper K).
+
+Note: query_val_phone/trajectories.txt is the phone's ARKit tracking (y-up, local); the truth is
+proc/alignment_trajectories.txt. The ARKit frame converts to z-up as (x, -z, y) (mean camera down axis
+(0.01, 0.10, -0.96)).
+
+**Facade-depth fit** (tools/lamar_depthpts.py, tools/lamar_depthblock.py). 700 images, Metric3D v2 ViT-S + SegFormer-B2
+at 480x640, 120 facade points per image (every image has at least 30). Windows of 40 images (step 20, 25-35 m),
+5 displacements each (turn U(-3, 3)°, shift 2-6 m), search ±6° / ±9 m as on KITTI-360.
+
+| block | fits | before -> after (median) | within 1 / 2 m | improved | p90 after |
+|---|---|---|---|---|---|
+| true rotations | 170 | 4.13 -> 1.63 m | 32 / 52 % | 65 % | 10.9 m |
+| ARKit tracking (floor 0.09 m) | 170 | 3.77 -> 1.55 m | 36 / 54 % | 63 % | 11.1 m |
+
+At the true pose: 35 % of facade points within 0.5 m of a wall (KITTI-360 13 %, egen 55 %); signed offset +0.20 m
+median (quartiles -0.28 / +0.98), i.e. swissBUILDINGS3D walls are at the facade, not at the eaves. The tail is fits
+snapped to a parallel facade across a lane.
+
+**Trust signals** (tools/lamar_trust.py), ARKit block (true rotations similar):
+
+| signal | rank correlation with error |
+|---|---|
+| on-wall share at the solution | -0.82 |
+| score | +0.77 |
+| peak ratio | -0.64 |
+| half-split shift | +0.56 |
+| held-out gain | -0.53 |
+
+| accept | kept | median | within 1 m | worse than start | rejected median |
+|---|---|---|---|---|---|
+| peak > 0.05 (rule fixed on KITTI-360) | 66 % | 0.94 m | 52 % | 19 % | 6.99 m |
+| score < 1.0 | 59 % | 0.82 m | 60 % | 15 % | 4.63 m |
+| on-wall > 0.45 (chosen here) | 39 % | 0.54 m | 82 % | 1 % | 4.26 m |
+| peak > 0.05 and score < 1.0 | 52 % | 0.72 m | 66 % | 9 % | 4.63 m |
+
+The KITTI-360 peak rule holds out of sample. The on-wall threshold was picked on this data; its out-of-sample test on
+egen and KITTI-360 (same code via tools/export_pts.py, tools/onwall_test.sh) and a scale-search variant are running.
