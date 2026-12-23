@@ -38,6 +38,18 @@ In England, the Environment Agency's free 1 m lidar DSM and DTM are ideal. Many 
 
 **Install:** Plugins → Manage and Install Plugins → Install from ZIP, choosing the `photofootprint-<version>.zip` from the project's [releases page](https://github.com/Yibbzz/photofootprint/releases). Once the plugin is in the QGIS plugin repository, search for *PhotoFootprint* under All instead (tick *Show also experimental plugins* in Settings). The tools then appear in the **Plugins → PhotoFootprint** menu and in the Processing Toolbox under *PhotoFootprint*. In the Toolbox they work in batch mode and in the model builder.
 
+### Taking photos for a site survey
+
+Any geotagged photos work. If you are photographing a site on purpose, these habits make the directions far more reliable and let the automatic corrections work:
+
+- **Hold the phone in landscape, or tilt it slightly down.** Phones work out the compass direction from the top edge of the phone. Held upright for a portrait photo, that edge points at the sky and the recorded direction becomes close to random: on one test walk, portrait photos were off by anything from −110° to +130°, even two seconds apart.
+- **Overlap your photos.** Each photo should share about half its view with the one before. Take a step or two, turn a little, shoot again.
+- **Keep them 5–15 m apart, and walk around the site.** Cover it from several directions: front, corners, sides. Take at least two photos facing roughly the same way from slightly different spots.
+- **Frame fixed things.** Building corners, kerbs, walls and roof lines. Avoid frames full of cars, people or trees.
+- **Use the main (1×) camera** with location turned on. Avoid shooting straight into the sun.
+
+Back at the desk, correct about one photo in four by matching points (5 points where you can), spread around the site and covering each direction. Then run *Correct photos from earlier photos* to correct the rest.
+
 ---
 
 ## 2. Import photos
@@ -59,7 +71,7 @@ The result is a point layer with one point per photo. Photos without a GPS posit
 
 - `no_heading`: the photo has no compass direction. It still appears, but it has no footprint until you set a heading in the photo panel.
 - `no focal length: assumed 26 mm`: the field of view is a guess. Check `fov_source`: anything but `default` came from the photo itself.
-- `heading is magnetic, not true north`: a few cameras record magnetic bearings. They are used as if they were true. The error equals the local magnetic declination: about 1° in Britain in the 2020s, more elsewhere. Add the declination to `heading` if it matters.
+- `compass heading was magnetic: declination +X deg added for true north`: some phones (Samsung, for example) record compass headings relative to magnetic north. The importer turns them to true north with the World Magnetic Model (WMM2025, valid 2025-2030) at the photo's position and date. The declination is about 1° in Britain, about 20-23° in New Zealand and about -11° on the US east coast. Layers imported with an older version still hold the magnetic value: re-import those photos.
 - Headings are true bearings (from true north). The plugin converts them to your map's grid north itself.
 
 ### From Mapillary
@@ -92,7 +104,15 @@ Photos are matched to the layer **by file name**. Matched photos get the reconst
 
 **How the model is placed on the map.** An OpenSfM model with a `reference_lla` is already placed, because OpenSfM used the GPS itself. Any other model (all COLMAP models) floats in its own space, so the plugin places it from your photos' GPS. It takes "up" to be the average of the cameras' up directions, since photos are held roughly level on average. Then it scales, turns and shifts the model to fit the GPS positions. This needs at least 3 matched photos a few metres apart; a longer walk with more photos gives a better direction. GPS fixes that disagree with the rest are left out, and the log lists them. The log also gives the fit's uncertainty, which goes into `heading_sd` when it is larger than the usual 3°.
 
+**Anchors: placing the model on corrected photos.** Phone GPS is often off by several metres *in the same direction* for a whole walk, and fitting to it cannot remove that. If 3 or more photos in the model already have a corrected position (`position_source` = `corrected` or `surveyed`: from 5 or more clicked points, the mesh auto-correct, or a survey), the model is placed on those instead, and photos with a trusted heading also set its turn. Five or more anchors, spread along the walk, are better. The anchors keep their own pose; the log warns about any that disagree with the rest. Untick *Place on corrected photos* to place from GPS only.
+
 The output is a copy of the photo layer, with a `sfm_note` field saying what happened to each photo.
+
+### Correct a whole photo set in one step
+
+**Processing Toolbox → PhotoFootprint → Correct a photo set (structure from motion)** does all of the above for you: the helper (see the auto-correct tools) runs COLMAP on the layer's photos, and the model is placed on your corrected photos (anchors), or on GPS if there are fewer than 3. Give the helper command and the COLMAP program as the helper sees it.
+
+What to expect: the photos must **overlap** (see *Taking photos for a site survey* in section 1). On a 412-photo test walk, all photos joined one model in about 25 minutes on a GPU; placed on 13 photos corrected by the mesh auto-correct, every photo came out within 0.58 m and 0.34° (median), from 5.3 m and 1.6° for the phones' own GPS and compass. Placed on GPS alone, positions stayed about 4.7 m off, because the phones' GPS shared a common error. A walk where each photo looks somewhere new does not join up: one such 95-photo walk gave a model of only 5 photos.
 
 ---
 

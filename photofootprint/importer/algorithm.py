@@ -54,8 +54,8 @@ def stored_path(photo_path: str, output: str) -> str:
     out = output.split("|")[0]
     if out.startswith("ogr:") or not os.path.isabs(out):
         return photo_path
-    try:
-        return os.path.relpath(photo_path, os.path.dirname(out))
+    try:   # forward slashes, so a layer made on Windows also opens on Linux/macOS (Windows accepts them)
+        return os.path.relpath(photo_path, os.path.dirname(out)).replace(os.sep, "/")
     except ValueError:   # different drive on Windows
         return photo_path
 

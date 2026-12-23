@@ -13,19 +13,20 @@
 
 import math
 
-from qgis.core import (QgsCoordinateTransform, QgsGeometry, QgsPointXY, QgsProject,
-                       QgsVectorLayer, edit)
+from qgis.core import (QgsApplication, QgsCoordinateTransform, QgsGeometry, QgsPointXY, QgsProject,
+                       QgsSettings, QgsTask, QgsVectorLayer, edit)
 from qgis.gui import (QgsDockWidget, QgsMapLayerComboBox, QgsMapToolEmitPoint, QgsRubberBand,
                       QgsVertexMarker)
 from qgis.PyQt.QtCore import QTimer
 from qgis.PyQt.QtGui import QColor
-from qgis.PyQt.QtWidgets import (QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel,
+from qgis.PyQt.QtWidgets import (QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
                                  QListWidget, QListWidgetItem, QPushButton, QSlider,
                                  QSplitter, QVBoxLayout, QWidget)
 
 from .. import compat
+from ..auto import client as auto_client
 from ..camera.attrs import CameraSetup, camera_from_attributes
-from ..camera.correct import HEADING_SD, RECOMMENDED_POINTS, solve
+from ..camera.correct import HEADING_SD, MOVE_WARN_SD, RECOMMENDED_POINTS, check_points, solve
 from ..camera.model import PinholeCamera, Pose
 from ..camera.skyline import RANGE_M as SKY_RANGE_M, check as skyline_check, column_us, load_photo, predicted_skyline
 from ..importer.exif import read_metadata
@@ -43,6 +44,10 @@ from ..terrain.dem import Dem
 from .image_view import ImageView
 
 DEBOUNCE_MS = 60
+AUTO_MESH_KEY = "PhotoFootprint/auto_mesh_folder"
+AUTO_COMMAND_KEY = "PhotoFootprint/auto_helper_command"
+AUTO_OFFSET_KEY = "PhotoFootprint/auto_mesh_offset"
+AUTO_COMMAND_EXAMPLE = "python -m photofootprint.auto.helper"
 USER_ROLE = compat.enum_qt("ItemDataRole", "UserRole")
 
 
@@ -87,16 +92,54 @@ class _AngleControl(QWidget):
 LARGE_HEADING_CHANGE_DEG = 45.0
 
 
-def point_advice(n):
+NEAR_M, FAR_M = 50.0, 100.0   # bench/RESULTS-round3-4.md: a mix of near and far points does best
+
+
+def point_advice(n, dists=None):
     """What n control points correct, and what more would add (spike/MAPILLARY-FINDINGS.md: with phone
-    GPS, about 5 points are needed to correct the camera position as well as the direction)."""
+    GPS, about 5 points are needed to correct the camera position as well as the direction).
+    dists: horizontal distance (m) from the camera to each point. Near points (< 50 m) fix where the
+    photo was taken, far points (> 100 m) fix where it points; the synthetic harness (rounds 3-4) found
+    a mix of both does best."""
     if n >= RECOMMENDED_POINTS:
-        return f" Points: {n}/{RECOMMENDED_POINTS}: direction and position corrected."
-    if n == 1:
-        return (f" Points: 1/{RECOMMENDED_POINTS}. One point corrects where the photo points, not where it "
+        text = f" Points: {n}/{RECOMMENDED_POINTS}: direction and position corrected."
+    elif n == 1:
+        text = (f" Points: 1/{RECOMMENDED_POINTS}. One point corrects where the photo points, not where it "
                 "was taken; add more, spread across the photo, to correct the position too.")
-    return (f" Points: {n}/{RECOMMENDED_POINTS}: position partly corrected; "
-            f"{RECOMMENDED_POINTS - n} more, spread across the photo, to finish.")
+    else:
+        text = (f" Points: {n}/{RECOMMENDED_POINTS}: position partly corrected; "
+                f"{RECOMMENDED_POINTS - n} more, spread across the photo, to finish.")
+    if dists:
+        near = sum(d < NEAR_M for d in dists)
+        far = sum(d > FAR_M for d in dists)
+        if near == 0:
+            text += f" Add a near point (under {NEAR_M:.0f} m away): it fixes where the photo was taken."
+        elif far == 0:
+            text += f" Add a far point (over {FAR_M:.0f} m away) if the photo shows one: it fixes the direction."
+        if near and far and n >= 3:
+            typical = "about 1° and 1-1.5 m" if n >= RECOMMENDED_POINTS else "about 1-2° and 2 m"
+            text += f" With near and far points, typical accuracy (simulated photos): {typical}."
+    return text
+
+
+def check_text(chk, position_sd=None):
+    """Status text for a correct.PointCheck: per-point misfits, a suspect wrong match, a large camera move."""
+    if chk is None:
+        return ""
+    text = ""
+    if chk.misfit_deg:
+        parts = [f"{i + 1}: {m:.1f}°" + (" (suspect)" if i == chk.suspect else "") for i, m in enumerate(chk.misfit_deg)]
+        text += " Misfit of each point when solved from the others: " + ", ".join(parts) + "."
+    if chk.suspect is not None:
+        better = ""
+        if chk.rest_rms_deg:
+            better = f" (the others then fit within {chk.rest_rms_deg[chk.suspect]:.2f}°)"
+        text += (f" Point {chk.suspect + 1} looks like a wrong match{better}: check that its photo and map clicks "
+                 "show the same spot, or press Remove suspect point.")
+    if chk.move_warning:
+        lim = f" ({MOVE_WARN_SD:g} x the GPS uncertainty of {position_sd:.0f} m)" if position_sd else ""
+        text += f" Warning: the camera moved further than the GPS makes plausible{lim}; a point may be wrong."
+    return text
 
 
 class FootprintDock(QgsDockWidget):
@@ -148,6 +191,11 @@ class FootprintDock(QgsDockWidget):
         nav.addWidget(self.prev_button)
         nav.addWidget(self.photo_label, 1)
         nav.addWidget(self.next_button)
+        self.attention_button = QPushButton("Next to check")
+        self.attention_button.setToolTip("Select the next photo (in time order) whose heading is still only the "
+                                         "compass, or that auto-correct left unsure or failed.")
+        self.attention_button.clicked.connect(lambda: self.next_needing_attention())
+        nav.addWidget(self.attention_button)
         self.image = ImageView()
         self.image.setToolTip("Scroll to zoom, drag to pan, click to find that spot on the map.")
         self.image.clicked.connect(self.image_clicked)
@@ -177,6 +225,13 @@ class FootprintDock(QgsDockWidget):
         buttons.addWidget(self.find_button)
         buttons.addWidget(self.correct_button)
         buttons.addWidget(self.save_button)
+        self.remove_button = QPushButton("Remove last point")
+        self.remove_button.setEnabled(False)
+        self.remove_button.setToolTip(
+            "Drop a matched point and re-solve from the rest. With 4+ points the panel checks each one; a point "
+            "that looks like a wrong match turns red and this button removes it.")
+        self.remove_button.clicked.connect(self.remove_point)
+        buttons.addWidget(self.remove_button)
         self.apply_button = QPushButton("Apply to nearby photos")
         self.apply_button.setEnabled(False)
         self.apply_button.setToolTip(
@@ -199,6 +254,23 @@ class FootprintDock(QgsDockWidget):
             "trusted fit moves the heading and pitch sliders; Save keeps it.")
         self.skyline_button.clicked.connect(self.check_skyline)
         buttons.addWidget(self.skyline_button)
+        self.auto_button = QPushButton("Auto-correct (mesh)")
+        self.auto_button.setToolTip(
+            "Match the photo to a textured 3D mesh of the area (e.g. a drone or city mesh) and correct its heading, "
+            "pitch, roll and position automatically. Needs the helper program (a Python with PyTorch and RoMa). "
+            "A result most matches agree with is applied; an unsure one is shown with a warning; Save keeps it.")
+        self.auto_button.clicked.connect(lambda: self.auto_correct())
+        buttons.addWidget(self.auto_button)
+        self.auto_settings_button = QPushButton("Mesh…")
+        self.auto_settings_button.setToolTip("Choose the mesh folder, its offset and the helper command.")
+        self.auto_settings_button.clicked.connect(lambda: self.auto_settings())
+        buttons.addWidget(self.auto_settings_button)
+        self._auto_task = None
+        self._auto_msg = ""
+        self._auto_session = None
+        self._auto_timer = QTimer(self)
+        self._auto_timer.setInterval(500)
+        self._auto_timer.timeout.connect(lambda: self.status.setText(f"Auto-correct: {self._auto_msg}"))
 
         # --- lookup results
         self.results = QListWidget()
@@ -304,6 +376,9 @@ class FootprintDock(QgsDockWidget):
 
     def load_selected(self, *args):
         layer = self._watched
+        if (self._pairs and self._photo is not None and layer is not None
+                and [int(i) for i in layer.selectedFeatureIds()] == [int(self._photo[1])]):
+            return                      # the same photo re-selected (e.g. a map click on it): keep the points
         self._photo = None
         self._reset_correction()
         self.clear_probable()           # a new photo: the old probable footprint no longer applies
@@ -331,7 +406,7 @@ class FootprintDock(QgsDockWidget):
         self.pitch.set_value(setup.pitch)
         self._photo = (layer, feat.id(), setup, feat.geometry(), attrs)
         self.save_button.setEnabled(True)
-        self.apply_button.setEnabled(str(attrs.get("heading_source")) in ("corrected_1", "corrected_2", "skyline")
+        self.apply_button.setEnabled(str(attrs.get("heading_source")) in ("corrected_1", "corrected_2", "skyline", "auto_mesh", "auto_photos")
                                      and attrs.get("heading_exif") not in (None, "")
                                      and str(attrs.get("heading_exif")) != "NULL")
 
@@ -343,25 +418,52 @@ class FootprintDock(QgsDockWidget):
         self._pending_marker = None
         self.schedule_update()
 
-    def step_photo(self, step):
-        """Select the previous/next photo in time order (then photo_id)."""
-        layer = self._watched
-        if layer is None:
-            return
+    def _time_order(self, layer):
         names = layer.fields().names()
-        feats = list(layer.getFeatures())
-        if not feats:
-            return
 
         def key(f):
             dt = f["datetime"] if "datetime" in names else None
             return (str(dt) if dt not in (None, "") and str(dt) != "NULL" else "~",
                     str(f["photo_id"]) if "photo_id" in names else "", f.id())
 
-        order = [f.id() for f in sorted(feats, key=key)]
+        return sorted(layer.getFeatures(), key=key)
+
+    def step_photo(self, step):
+        """Select the previous/next photo in time order (then photo_id)."""
+        layer = self._watched
+        if layer is None:
+            return
+        order = [f.id() for f in self._time_order(layer)]
+        if not order:
+            return
         current = self._photo[1] if self._photo else None
         i = order.index(current) if current in order else -1
         layer.selectByIds([order[(i + step) % len(order)]])
+
+    def next_needing_attention(self):
+        """Select the next photo after the current one (time order) that needs a person; returns its reason."""
+        from ..camera.attention import needs_attention
+        layer = self._watched
+        if layer is None:
+            self.status.setText("Choose a photo layer first.")
+            return None
+        names = layer.fields().names()
+        todo = []
+        for f in self._time_order(layer):
+            reason = needs_attention({n: f[n] for n in names})
+            if reason:
+                todo.append((f.id(), reason))
+        if not todo:
+            self.status.setText("No photo needs attention: every heading is corrected or trusted.")
+            return None
+        ids = [i for i, _ in todo]
+        order = [f.id() for f in self._time_order(layer)]
+        current = self._photo[1] if self._photo else None
+        pos = order.index(current) if current in order else -1
+        nxt = next(((i, r) for i, r in todo if order.index(i) > pos), todo[0])
+        layer.selectByIds([nxt[0]])
+        self.status.setText(f"{len(ids)} photos need attention ({ids.index(nxt[0]) + 1} of {len(ids)}): {nxt[1]}.")
+        return nxt[1]
 
     # ------------------------------------------------------------ footprint
 
@@ -489,7 +591,8 @@ class FootprintDock(QgsDockWidget):
         if self.correct_button.isChecked():
             self._pending_px = (u, v)
             self.canvas.setMapTool(self.pick_tool)
-            self.status.setText(f"Point {len(self._pairs) + 1}: now click the same spot on the map.")
+            self.status.setText(f"Point {len(self._pairs) + 1}: now click the same spot on the map "
+                                f"({len(self._pairs)} placed so far; another photo click moves this point).")
             return
         dem_layer, _ = self._dem
         try:
@@ -585,9 +688,9 @@ class FootprintDock(QgsDockWidget):
                 return
             self.find_button.setChecked(False)
             self.status.setText("Click a spot in the photo that you can also find on the map "
-                                "(a corner, post or junction, ideally far away and near the ground). "
-                                "1 point fixes where the photo points; 5, spread across the photo, "
-                                "also fix where it was taken.")
+                                "(a corner, post or junction, near the ground). "
+                                "1 point fixes where the photo points; about 5, spread across the photo, "
+                                "with some near (under 50 m) and some far (over 100 m), also fix where it was taken.")
         else:
             self._pending_px = None
             if self.canvas.mapTool() is self.pick_tool:
@@ -595,7 +698,14 @@ class FootprintDock(QgsDockWidget):
 
     def _reset_correction(self):
         self._pairs = []
+        self._check = None
+        self._centre = None
+        if hasattr(self, "remove_button"):
+            self.remove_button.setEnabled(False)
+            self.remove_button.setText("Remove last point")
         self._pending_px = None
+        if hasattr(self, "image"):
+            self.image.show_points([])
         self._roll = None
         self._moved = None
         self.correction = None
@@ -619,24 +729,62 @@ class FootprintDock(QgsDockWidget):
         try:
             prep = self._prepared()
             z = prep.window.value_at(pt.x(), pt.y())
-            s = self.current_setup()
-            gx, gy = self._gps_xy()                     # the GPS fix anchors the position, always
-            centre = camera_centre(prep.window, gx, gy, s.height_agl)
-            if z is None or centre is None:
+            if z is None:
                 raise ValueError("that spot is outside the elevation model around this photo")
             pairs = self._pairs + [(*self._pending_px, pt.x(), pt.y(), float(z))]
-            c = solve(s.camera, centre, s.heading if s.heading is not None else 0.0, s.pitch, s.roll, pairs,
-                      position_sd=self._position_sd())
+            c = self._solve_pairs(pairs)
         except Exception as e:
             self.status.setText(f"Can't use that point: {e}")
             return None
-        self._pairs = pairs
         self._pending_px = None
         m = self._marker(QColor(44, 160, 44), "ICON_CIRCLE")
         m.setCenter(point)
         m.setVisible(True)
         self.pick_markers.append(m)
         self.canvas.unsetMapTool(self.pick_tool)
+        self._show_correction(c)
+        return c
+
+    def _solve_pairs(self, pairs):
+        """Solve from pairs (dem CRS) from the current sliders and the GPS fix; stores pairs and the check."""
+        prep = self._prepared()
+        s = self.current_setup()
+        gx, gy = self._gps_xy()                     # the GPS fix anchors the position, always
+        centre = camera_centre(prep.window, gx, gy, s.height_agl)
+        if centre is None:
+            raise ValueError("the photo position is outside the elevation model")
+        c = solve(s.camera, centre, s.heading if s.heading is not None else 0.0, s.pitch, s.roll, pairs,
+                  position_sd=self._position_sd())
+        self._check = check_points(s.camera, centre, s.heading if s.heading is not None else 0.0, s.pitch, s.roll,
+                                   pairs, position_sd=self._position_sd(), correction=c)
+        self._pairs = list(pairs)
+        self._centre = centre
+        return c
+
+    def remove_point(self):
+        """Drop the suspect point if there is one, else the last; re-solve from the rest."""
+        if not self._pairs:
+            return None
+        chk = getattr(self, "_check", None)
+        k = chk.suspect if chk is not None and chk.suspect is not None else len(self._pairs) - 1
+        pairs = self._pairs[:k] + self._pairs[k + 1:]
+        if k < len(self.pick_markers):
+            self.canvas.scene().removeItem(self.pick_markers.pop(k))
+        if not pairs:
+            self._pairs, self._check, self.correction = [], None, None
+            self.remove_button.setEnabled(False)
+            self.status.setText(f"Point {k + 1} removed; no points left. The sliders keep their values.")
+            return None
+        try:
+            c = self._solve_pairs(pairs)
+        except Exception as e:
+            self.status.setText(f"Can't re-solve without point {k + 1}: {e}")
+            return None
+        self._show_correction(c, removed=k)
+        return c
+
+    def _show_correction(self, c, removed=None):
+        pairs, centre = self._pairs, self._centre
         self.correction = c
         self.heading.set_value((c.heading - self._grid_offset()) % 360.0)   # slider shows true bearing
         self.pitch.set_value(c.pitch)
@@ -646,12 +794,23 @@ class FootprintDock(QgsDockWidget):
         self.update_footprint()
         roll = f", roll {c.roll:.1f}°" if "roll" in c.solved else ""
         moved = f", camera moved {c.moved_m:.1f} m" if c.position_solved else ""
-        more = point_advice(len(pairs))
+        cx, cy = (c.x, c.y) if c.position_solved else (centre[0], centre[1])
+        more = point_advice(len(pairs), [math.hypot(p[2] - cx, p[3] - cy) for p in pairs])
         if abs(c.heading_change) > LARGE_HEADING_CHANGE_DEG:
             more += (f" Check: this turns the photo {c.heading_change:+.0f}° from its compass heading; "
                      "make sure each photo click matches its map click.")
+        more += check_text(self._check, self._position_sd())
+        for i, mk in enumerate(self.pick_markers):        # the suspect point turns red on the map
+            bad = self._check is not None and self._check.suspect == i
+            mk.setColor(QColor(214, 39, 40) if bad else QColor(44, 160, 44))
+        self.image.show_points([(p[0], p[1]) for p in pairs])
+        self.image.hide_marker()
+        self.remove_button.setEnabled(bool(pairs))
+        self.remove_button.setText("Remove suspect point" if self._check is not None and self._check.suspect is not None
+                                   else "Remove last point")
+        gone = f"Point {removed + 1} removed. " if removed is not None else ""
         self.status.setText(
-            f"Corrected from {len(pairs)} point(s): heading {self.heading.value():.1f}°, "
+            f"{gone}Corrected from {len(pairs)} point(s): heading {self.heading.value():.1f}°, "
             f"pitch {c.pitch:.1f}°{roll}{moved}; fit within {c.rms_deg:.2f}° (RMS). Save to keep it.{more}")
         return c
 
@@ -765,9 +924,153 @@ class FootprintDock(QgsDockWidget):
             self.status.setText(f"Best skyline fit is {change}, but it is not trusted ({why}). The sliders "
                                 "were not moved: compare the green line with the photo and set them by hand, "
                                 "or use Correct heading.")
+            if abs(r.heading_offset_deg) > 15:
+                self.status.setText(self.status.text() + " The skyline check is most reliable when the compass "
+                                    "is already close; for a large error, matched points work better.")
         return r
 
     # ------------------------------------------------------------ save
+
+    # ------------------------------------------------------------ auto-correct (mesh)
+
+    @staticmethod
+    def _auto_values():
+        s = QgsSettings()
+        return (str(s.value(AUTO_MESH_KEY, "") or ""), str(s.value(AUTO_COMMAND_KEY, "") or ""),
+                str(s.value(AUTO_OFFSET_KEY, "0 0 0") or "0 0 0"))
+
+    def auto_settings(self):
+        """Ask for the mesh folder, the helper command and the mesh offset. True when all were given."""
+        mesh, cmd, off = self._auto_values()
+        folder = QFileDialog.getExistingDirectory(
+            self, "Folder of textured OBJ mesh tiles (same CRS as the elevation model)", mesh)
+        if not folder:
+            return False
+        cmd, ok = QInputDialog.getText(
+            self, "Auto-correct helper", "Command that runs the helper (a Python with PyTorch and RoMa):",
+            text=cmd or AUTO_COMMAND_EXAMPLE)
+        if not ok or not cmd.strip():
+            return False
+        off, ok = QInputDialog.getText(
+            self, "Mesh offset", "Added to every mesh vertex (x y z, metres). 0 0 0 if the mesh is in map coordinates:",
+            text=off)
+        if not ok:
+            return False
+        s = QgsSettings()
+        s.setValue(AUTO_MESH_KEY, folder)
+        s.setValue(AUTO_COMMAND_KEY, cmd.strip())
+        s.setValue(AUTO_OFFSET_KEY, off.strip() or "0 0 0")
+        self.status.setText(f"Auto-correct will use the mesh in {folder}.")
+        return True
+
+    def auto_request(self):
+        """The helper request for the selected photo, from the sliders' pitch and roll, the phone's heading
+        (or none, to search all round) and the GPS fix."""
+        mesh, cmd, off = self._auto_values()
+        offset = [float(v) for v in off.replace(",", " ").split()]
+        if len(offset) != 3:
+            raise ValueError("the mesh offset needs three numbers (x y z)")
+        layer, fid, setup0, _, attrs = self._photo
+        s = self.current_setup()
+        prep = self._prepared()
+        gx, gy = self._gps_xy()
+        centre = camera_centre(prep.window, gx, gy, s.height_agl)
+        if centre is None:
+            raise ValueError("the photo position is outside the elevation model")
+        try:
+            hsd = float(attrs.get("heading_sd"))
+            hsd = hsd if hsd == hsd and hsd > 0 else None
+        except (TypeError, ValueError):
+            hsd = None
+        known = setup0.heading is not None
+        if known and hsd is None:
+            hsd = HEADING_SD["exif"]
+        path = resolve_photo_path(str(attrs.get("path") or ""), layer.source())
+        photo = auto_client.photo_request(fid, path, s.camera, centre, s.heading if known else None, s.pitch, s.roll,
+                                          self._position_sd(), hsd if known else None)
+        return mesh, cmd, auto_client.request(mesh, [photo], offset)
+
+    def auto_correct(self, sync=False):
+        """Runs the helper on the selected photo, in the background (sync=True waits: for tests)."""
+        if self._photo is None:
+            self.status.setText("Select a photo first.")
+            return None
+        if self._dem is None:
+            self.status.setText("Choose an elevation model first.")
+            return None
+        if self._auto_task is not None:
+            self.status.setText("Auto-correct is already running.")
+            return None
+        mesh, cmd, _ = self._auto_values()
+        if (not mesh or not cmd) and (sync or not self.auto_settings()):
+            if sync:
+                self.status.setText("Set the mesh folder and helper command first (Mesh…).")
+            return None
+        try:
+            mesh, cmd, req = self.auto_request()
+        except Exception as e:
+            self.status.setText(f"Can't auto-correct: {e}")
+            return None
+        key = (self._photo[0].id(), self._photo[1])
+        self._auto_msg = "starting the helper (the first run loads the mesh and the matcher; this can take a minute)"
+        self.status.setText(f"Auto-correct: {self._auto_msg}")
+
+        def progress(line):
+            self._auto_msg = line
+
+        if sync:
+            try:
+                ans = self._session(cmd).request(req, on_progress=progress)
+            except Exception as e:
+                return self._auto_done(e, None, key)
+            return self._auto_done(None, ans, key)
+
+        def work(task):
+            return self._session(cmd).request(req, on_progress=progress, cancelled=task.isCanceled)
+
+        def finished(exception, answer=None):
+            self._auto_done(exception, answer, key)
+
+        self._auto_task = QgsTask.fromFunction("PhotoFootprint auto-correct", work, on_finished=finished)
+        self.auto_button.setEnabled(False)
+        self._auto_timer.start()
+        QgsApplication.taskManager().addTask(self._auto_task)
+        return None
+
+    def _session(self, cmd):
+        """The running helper (kept alive between presses so the mesh and matcher load once)."""
+        if self._auto_session is None or self._auto_session.command != cmd:
+            if self._auto_session is not None:
+                self._auto_session.close()
+            self._auto_session = auto_client.Session(cmd)
+        return self._auto_session
+
+    def _auto_done(self, exception, answer, key):
+        self._auto_task = None
+        self._auto_timer.stop()
+        self.auto_button.setEnabled(True)
+        if exception is not None:
+            self.status.setText(f"Auto-correct failed: {exception}")
+            return None
+        res = (answer or {}).get("results") or [{}]
+        res = res[0]
+        if self._photo is None or (self._photo[0].id(), self._photo[1]) != key:
+            self.status.setText("Auto-correct finished for a photo that is no longer selected; select it and run again.")
+            return None
+        c = auto_client.to_correction(res)
+        if c is None:
+            self.status.setText(auto_client.describe(res))
+            return res
+        self._reset_correction()
+        self.correction = c
+        self.heading.set_value((c.heading - self._grid_offset()) % 360.0)   # slider shows true bearing
+        self.pitch.set_value(c.pitch)
+        self._roll = c.roll
+        self._moved = (c.x, c.y) if c.position_solved and c.x is not None else None
+        self.update_footprint()
+        took = f" ({res.get('seconds')} s on {answer.get('device')})" if res.get("seconds") is not None else ""
+        self.status.setText(auto_client.describe(res) + took)
+        return res
 
     def save(self):
         if self._photo is None:
@@ -814,6 +1117,13 @@ class FootprintDock(QgsDockWidget):
 
     def cleanup(self):
         self.timer.stop()
+        self._auto_timer.stop()
+        if self._auto_task is not None:
+            self._auto_task.cancel()
+            self._auto_task = None
+        if self._auto_session is not None:
+            self._auto_session.close()
+            self._auto_session = None
         self._toggle_find_tool(False)
         self._reset_correction()
         self._photo_layer_changed(None)

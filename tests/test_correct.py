@@ -94,6 +94,22 @@ def control_from(camera, points, centre, angles=TRUE):
     return [(u[i], v[i], *points[i]) for i in range(len(points))]
 
 
+def test_check_points_names_a_wrong_match_and_passes_a_clean_set():
+    from photofootprint.camera.correct import check_points
+    cam = PinholeCamera(4000, 3000, 3200.0)
+    pts = np.vstack([NEAR_FAR, [[1090.0, 2005.0, 50.0], [1150.0, 2090.0, 57.0]]])
+    pairs = [list(p) for p in control_from(cam, pts, TRUE_C)]
+    rng = np.random.default_rng(1)
+    for p in pairs:
+        p[0] += rng.normal(0, 3); p[1] += rng.normal(0, 3)
+    clean = check_points(cam, CENTRE, 60.0, 0.0, 0.0, pairs, position_sd=5.0)
+    assert clean.suspect is None and len(clean.misfit_deg) == 6
+    pairs[2][2] += 25.0                                   # map click on a building 25 m away
+    bad = check_points(cam, CENTRE, 60.0, 0.0, 0.0, pairs, position_sd=5.0)
+    assert bad.suspect == 2
+    assert check_points(cam, CENTRE, 60.0, 0.0, 0.0, pairs[:3], position_sd=5.0).suspect is None
+
+
 def test_three_points_recover_position_and_angles():
     cam = PinholeCamera(4000, 3000, 3200.0)
     pairs = control_from(cam, NEAR_FAR[:3], TRUE_C)

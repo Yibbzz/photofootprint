@@ -3,7 +3,7 @@
 from qgis.PyQt.QtCore import QPointF, pyqtSignal
 from qgis.PyQt.QtGui import QColor, QImageReader, QPainterPath, QPen, QPixmap
 from qgis.PyQt.QtWidgets import (QGraphicsPathItem, QGraphicsPixmapItem, QGraphicsScene,
-                                 QGraphicsView)
+                                 QGraphicsSimpleTextItem, QGraphicsView)
 
 from .. import compat
 
@@ -26,6 +26,7 @@ class ImageView(QGraphicsView):
         self.setMinimumHeight(180)
         self._pixmap_item = None
         self._marker = None
+        self._points = []          # numbered control-point markers
         self._scale = 1.0          # camera-model pixels per loaded image pixel
         self._press = None
         self._fitted = True
@@ -56,6 +57,7 @@ class ImageView(QGraphicsView):
         self.scene().clear()
         self._pixmap_item = None
         self._marker = None
+        self._points = []
         self._lines = {}
 
     def has_image(self):
@@ -128,6 +130,32 @@ class ImageView(QGraphicsView):
     def hide_marker(self):
         if self._marker is not None:
             self._marker.setVisible(False)
+
+    def show_points(self, pts):
+        """Numbered green circles at camera-model pixels [(u, v), ...]: the control points placed so far."""
+        for it in self._points:
+            if it.scene() is not None:
+                self.scene().removeItem(it)
+        self._points = []
+        if self._pixmap_item is None:
+            return
+        flag = compat.enum(QGraphicsPathItem, "GraphicsItemFlag", "ItemIgnoresTransformations")
+        pen = QPen(QColor(44, 200, 44))
+        pen.setWidth(3)
+        pen.setCosmetic(True)
+        for k, (u, v) in enumerate(pts, 1):
+            path = QPainterPath()
+            path.addEllipse(QPointF(0, 0), 7, 7)
+            c = QGraphicsPathItem(path)
+            c.setPen(pen)
+            t = QGraphicsSimpleTextItem(str(k), c)
+            t.setBrush(QColor(44, 200, 44))
+            t.setPos(9, -18)
+            c.setFlag(flag, True)
+            c.setZValue(11)
+            c.setPos(u / self._scale, v / self._scale)
+            self.scene().addItem(c)
+            self._points.append(c)
 
     # ------------------------------------------------------------ overlay lines
 

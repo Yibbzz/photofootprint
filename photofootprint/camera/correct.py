@@ -29,7 +29,11 @@ from .model import Pose, pixel_to_ray
 # skyline: trusted skyline checks on Mapillary test photos, median 1 deg, p90 2-7 deg from the SfM heading
 # sfm: structure from motion (Mapillary, OpenSfM, COLMAP). Assumed, not measured here: small next to a
 # compass, but a reconstruction can also fail outright (P_GROSS in footprint/probable.py)
-HEADING_SD = {"exif": 14.0, "manual": 5.0, "skyline": 2.0, "sfm": 3.0, "corrected_1": 1.5, "corrected_2": 0.75}
+# auto_mesh: automatic matching to a textured mesh, confident verdicts on real photos (egenioussBench):
+# median 0.26 deg, p90 0.63 deg (bench/RESULTS-egenioussBench.md)
+HEADING_SD = {"exif": 14.0, "manual": 5.0, "skyline": 2.0, "sfm": 3.0, "corrected_1": 1.5, "corrected_2": 0.75,
+              "auto_mesh": 0.6, "auto_photos": 1.5}
+# auto_photos: from earlier photos (WRIVA, autumn references, spring photos): median about 1 deg, p90 about 3 deg
 MIN_SEPARATION_PX = 50.0   # two control points closer than this in the image don't fix roll
 RECOMMENDED_POINTS = 5     # enough to correct position with phone GPS (spike/MAPILLARY-FINDINGS.md)
 CLICK_SD_DEG = 0.3         # 1-sd angular error of a clicked control point (a few pixels, plus the map click)
@@ -49,6 +53,7 @@ class Correction:
     y: float = None
     moved_m: float = 0.0
     position_sd: float = None   # 1-sd horizontal position uncertainty after correction, if solved
+    method: str = None          # set for corrections not made from clicked points, e.g. "auto_mesh"
 
     @property
     def position_solved(self) -> bool:
@@ -56,6 +61,8 @@ class Correction:
 
     @property
     def source(self) -> str:
+        if self.method:
+            return self.method
         return "corrected_1" if self.n_points == 1 else "corrected_2"
 
     @property
@@ -86,10 +93,11 @@ def angular_errors(camera, centre, heading, pitch, roll, pairs) -> np.ndarray:
 
 def solve(camera, centre, heading: float, pitch: float, roll: float,
           pairs: Sequence[Tuple[float, float, float, float, float]], position_sd: Optional[float] = None,
-          iterations: int = 30) -> Correction:
+          iterations: int = 30, multistart: bool = True) -> Correction:
     """pairs: (u, v, x, y, z) per control point. Starts from the current angles (EXIF or slider) and
     position. position_sd (metres, 1 sd): give it to let 2+ points also move the camera horizontally,
-    anchored to where it started."""
+    anchored to where it started. multistart=False starts only from the given heading (for a heading that
+    is already trusted, e.g. from an earlier one-point solve or the skyline check)."""
     pairs = np.asarray(pairs, float).reshape(-1, 5)
     c0 = np.asarray(centre, float)
     n = len(pairs)
@@ -140,7 +148,7 @@ def solve(camera, centre, heading: float, pitch: float, roll: float,
     # a wrong minimum, especially when it may also move the camera. Keep the best fit; prefer the
     # given heading's result when it is as good (within 1 %).
     bearing = math.degrees(math.atan2(*(pairs[:, 2:4].mean(axis=0) - c0[:2]))) % 360.0
-    starts = [heading, bearing] + [(heading + k * 45.0) % 360.0 for k in range(1, 8)]
+    starts = [heading, bearing] + [(heading + k * 45.0) % 360.0 for k in range(1, 8)] if multistart else [heading]
     best = None
     for h0 in starts:
         cand = gauss_newton(np.array([h0, pitch, roll, 0.0, 0.0], float))
@@ -162,3 +170,49 @@ def solve(camera, centre, heading: float, pitch: float, roll: float,
                       float(np.sqrt(np.mean(err ** 2))), float(err.max()), tuple(free),
                       float((p[0] - heading + 180.0) % 360.0 - 180.0),
                       float(c[0]), float(c[1]), float(math.hypot(p[3], p[4])), psd)
+
+
+# A point is suspect when the fit with all points is poor (RMS >= SUSPECT_MIN_DEG) and leaving that one point
+# out improves the RMS of the rest by SUSPECT_FACTOR. bench/RESULTS-round6.md (synthetic, 4-8 points):
+# 8.7 % false alarms on clean sets; catches 62 % of near misses (5-15 m) and 84 % of wrong buildings.
+SUSPECT_MIN_DEG = 0.8
+SUSPECT_FACTOR = 2.0
+MOVE_WARN_SD = 3.0         # warn when the camera moves more than this many GPS sds (round 6: 3 % of clean
+                           # sets, 25 % of near misses, 45 % of wrong buildings)
+
+
+@dataclass(frozen=True)
+class PointCheck:
+    misfit_deg: Tuple[float, ...]   # per point: angle it misses by when solved from all the others
+    suspect: Optional[int]          # index of the point that is probably a wrong match, or None
+    move_warning: bool              # the correction moved the camera further than the GPS makes plausible
+    rest_rms_deg: Tuple[float, ...] = ()   # per point: RMS of the other points' fit without it
+
+
+def check_points(camera, centre, heading: float, pitch: float, roll: float,
+                 pairs: Sequence[Tuple[float, float, float, float, float]],
+                 position_sd: Optional[float] = None, correction: Optional[Correction] = None) -> PointCheck:
+    """Find a wrongly matched point by leaving each out in turn: the set without the wrong point fits
+    much better. (Ranking points by their own leave-one-out miss works badly: a wrong point inflates every
+    other point's miss too.) Needs 4+ points to name a suspect; with fewer, only the move warning is
+    given. bench/RESULTS-round6.md tests it."""
+    pairs = [tuple(p) for p in pairs]
+    n = len(pairs)
+    moved = correction.moved_m if correction is not None else 0.0
+    move_warning = bool(position_sd and moved > MOVE_WARN_SD * position_sd)
+    if n < 4:
+        return PointCheck(tuple(), None, move_warning)
+    if correction is None:
+        correction = solve(camera, centre, heading, pitch, roll, pairs, position_sd=position_sd)
+        move_warning = bool(position_sd and correction.moved_m > MOVE_WARN_SD * position_sd)
+    mis, rest_rms = [], []
+    for k in range(n):
+        rest = pairs[:k] + pairs[k + 1:]
+        c = solve(camera, centre, heading, pitch, roll, rest, position_sd=position_sd)
+        cx, cy = (c.x, c.y) if c.x is not None else (centre[0], centre[1])
+        mis.append(float(angular_errors(camera, (cx, cy, centre[2]), c.heading, c.pitch, c.roll, [pairs[k]])[0]))
+        rest_rms.append(c.rms_deg)
+    k = int(np.argmin(rest_rms))
+    full = correction.rms_deg
+    suspect = k if full >= SUSPECT_MIN_DEG and full >= SUSPECT_FACTOR * max(rest_rms[k], 1e-3) else None
+    return PointCheck(tuple(mis), suspect, move_warning, tuple(rest_rms))

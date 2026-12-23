@@ -76,7 +76,7 @@ def dms(deg):
 def standard_tiff(lat=51.5, lon=-0.12, heading=45.0, f35=26, focal=(425, 100),
                   orientation=1, width=4032, height=3024, order="<", alt=12.5,
                   make="Apple", model="iPhone 13", gps_error=None, gps_dop=None,
-                  time="2026:11:14 10:30:05"):
+                  time="2026:11:14 10:30:05", heading_ref="T"):
     ifd0 = [(0x010F, ASCII, make), (0x0110, ASCII, model), (0x0112, SHORT, orientation)]
     exif = [(0x9003, ASCII, time), (0x9011, ASCII, "+00:00"),
             (0xA002, LONG, width), (0xA003, LONG, height)]
@@ -91,7 +91,7 @@ def standard_tiff(lat=51.5, lon=-0.12, heading=45.0, f35=26, focal=(425, 100),
     if alt is not None:
         gps += [(5, BYTE, 1 if alt < 0 else 0), (6, RATIONAL, (int(round(abs(alt) * 10)), 10))]
     if heading is not None:
-        gps += [(0x10, ASCII, "T"), (0x11, RATIONAL, (int(heading * 100), 100))]
+        gps += [(0x10, ASCII, heading_ref), (0x11, RATIONAL, (int(heading * 100), 100))]
     if gps_dop is not None:
         gps += [(0x0B, RATIONAL, (int(gps_dop * 100), 100))]
     if gps_error is not None:

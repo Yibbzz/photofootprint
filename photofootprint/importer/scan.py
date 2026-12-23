@@ -15,6 +15,24 @@ from .exif import MetadataError, read_metadata
 PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".heic", ".heif"}
 
 
+def magnetic_declination(lat, lon, iso_datetime=None):
+    """Declination (deg, east positive) for a photo, from WMM2025 at the photo's date (else today).
+    Dates outside the model's 2025-2030 span use the nearest end: declination drifts about 0.1-0.2 deg a year."""
+    import datetime as _dt
+    from ..geomag import declination
+    year = None
+    if iso_datetime:
+        try:
+            d = _dt.datetime.fromisoformat(str(iso_datetime)[:19])
+            year = d.year + (d.timetuple().tm_yday - 0.5) / 365.25
+        except ValueError:
+            year = None
+    if year is None:
+        t = _dt.date.today()
+        year = t.year + (t.timetuple().tm_yday - 0.5) / 365.25
+    return declination(lat, lon, min(max(year, 2025.0), 2030.0))
+
+
 @dataclass
 class PhotoRecord:
     photo_id: str
@@ -87,8 +105,11 @@ def build_record(path: str, eye_height: float = 1.6, default_pitch: float = 0.0,
     notes = list(md.warnings)
     if intr.fov_source == "default":
         notes.append(f"no focal length: assumed {default_focal_35mm:g} mm equivalent")
-    if md.heading_ref == "M":
-        notes.append("heading is magnetic, not true north")
+    heading, heading_ref = md.heading, md.heading_ref
+    if heading is not None and heading_ref == "M":
+        dec = magnetic_declination(md.lat, md.lon, md.datetime)
+        heading, heading_ref = (heading + dec) % 360.0, "T"
+        notes.append(f"compass heading was magnetic: declination {dec:+.1f} deg added for true north")
     if md.heading is None:
         notes.append("no compass heading")
 
@@ -100,7 +121,7 @@ def build_record(path: str, eye_height: float = 1.6, default_pitch: float = 0.0,
         gps_alt=md.gps_alt, gps_error_m=md.gps_error_m, gps_dop=md.gps_dop,
         datetime=md.datetime, make=md.make, model=md.model,
         width=md.width, height=md.height,
-        heading=md.heading, heading_ref=md.heading_ref,
+        heading=heading, heading_ref=heading_ref,
         heading_source="exif" if md.heading is not None else "none",
         pitch=md.pitch if md.pitch is not None else default_pitch,
         pitch_source="exif" if md.pitch is not None else "default",

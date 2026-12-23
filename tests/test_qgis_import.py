@@ -38,9 +38,9 @@ def test_import_writes_geopackage(qgis_app, photo_folder, tmp_path):
     assert layer.isValid()
     assert layer.crs().authid() == "EPSG:27700"
     feats = {f["path"]: f for f in layer.getFeatures()}
-    assert set(feats) == {os.path.join("..", "photos", "a.jpg"), os.path.join("..", "photos", "b.jpg")}
+    assert set(feats) == {"../photos/a.jpg", "../photos/b.jpg"}   # forward slashes on every OS
 
-    a = feats[os.path.join("..", "photos", "a.jpg")]
+    a = feats["../photos/a.jpg"]
     # Big Ben is at about E 530270, N 179640 on the British National Grid
     assert abs(a["x"] - 530270) < 50 and abs(a["y"] - 179640) < 50
     assert a.geometry().asPoint().x() == pytest.approx(a["x"])
@@ -49,7 +49,7 @@ def test_import_writes_geopackage(qgis_app, photo_folder, tmp_path):
     assert a["fov_source"] == "35mm" and 66 < a["hfov"] < 68.5
     assert a["status"] == "ok"
 
-    b = feats[os.path.join("..", "photos", "b.jpg")]
+    b = feats["../photos/b.jpg"]
     assert b["status"] == "no_heading"
     assert b["heading"] is None or str(b["heading"]) == "NULL"
 
