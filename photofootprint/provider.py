@@ -12,6 +12,7 @@ from .importer.algorithm import ImportPhotosAlgorithm
 from .importer.mapillary_algorithm import ImportMapillaryAlgorithm
 from .importer.sfm_algorithm import ApplySfmPosesAlgorithm
 from .lookup.algorithm import FindPhotosAlgorithm
+from .terrain.lod1_algorithm import BuildingHeightsAlgorithm
 
 
 class PhotoFootprintProvider(QgsProcessingProvider):
@@ -38,3 +39,4 @@ class PhotoFootprintProvider(QgsProcessingProvider):
         self.addAlgorithm(CorrectPhotoSetAlgorithm())
         self.addAlgorithm(FitToBuildingsAlgorithm())
         self.addAlgorithm(CalibrateDepthScaleAlgorithm())
+        self.addAlgorithm(BuildingHeightsAlgorithm())
