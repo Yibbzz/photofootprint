@@ -64,7 +64,7 @@ def iter_photos(folder: str, recursive: bool = False) -> Iterator[str]:
 
 def photo_id(path: str) -> str:
     """Stable ID from the file's content, so it survives renames and moves."""
-    h = hashlib.sha1()
+    h = hashlib.sha1(usedforsecurity=False)   # an ID, not a security check
     h.update(str(os.path.getsize(path)).encode())
     with open(path, "rb") as f:
         h.update(f.read(65536))

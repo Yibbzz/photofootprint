@@ -57,7 +57,8 @@ def build(out_dir, plugin=PLUGIN):
                     continue
                 full = os.path.join(root, name)
                 z.write(full, os.path.relpath(full, os.path.dirname(plugin)))
-        z.write(os.path.join(ROOT, "LICENSE"), "photofootprint/LICENSE")
+        for name in ("LICENSE", "README.md"):
+            z.write(os.path.join(ROOT, name), f"photofootprint/{name}")
     return out
 
 
