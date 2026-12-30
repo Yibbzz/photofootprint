@@ -178,14 +178,20 @@ def footprint(prep: Prepared, camera, heading: float, pitch: float, roll: float 
 
 
 def _memory_vector_driver():
+    # GDAL 3.11 moved in-memory vectors from the "Memory" driver to "MEM"; try both
+    error = None
     for name in ("MEM", "Memory"):
         drv = ogr.GetDriverByName(name)
-        if drv is not None:
-            try:
-                return drv.CreateDataSource("")
-            except Exception:
-                continue
-    raise RuntimeError("no in-memory OGR driver available")
+        if drv is None:
+            continue
+        try:
+            source = drv.CreateDataSource("")
+        except (RuntimeError, AttributeError) as exc:
+            error = exc
+        else:
+            if source is not None:
+                return source
+    raise RuntimeError("no in-memory OGR driver available") from error
 
 
 def polygonize(mask: np.ndarray, win: Window) -> Optional[str]:
