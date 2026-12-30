@@ -41,12 +41,8 @@ def symbol_property(name):
 
 
 # GUI enums: scoped in Qt6 / newer QGIS, flat in Qt5 / QGIS 3.34
-from qgis.core import QgsMapLayerProxyModel  # noqa: E402
+from qgis.core import QgsFeatureSink, QgsMapLayerProxyModel  # noqa: E402
 from qgis.PyQt.QtCore import Qt  # noqa: E402
-
-_filters = getattr(Qgis, "LayerFilter", None)
-LAYER_FILTER_POINT = getattr(_filters, "PointLayer", None) or QgsMapLayerProxyModel.PointLayer
-LAYER_FILTER_RASTER = getattr(_filters, "RasterLayer", None) or QgsMapLayerProxyModel.RasterLayer
 
 
 def enum(cls, enum_name, name):
@@ -62,6 +58,18 @@ def enum_qt(enum_name, name):
 
 
 _qt = enum_qt
+
+
+def _layer_filter(name):
+    """Qgis.LayerFilter.<name> (newer QGIS) or the QgsMapLayerProxyModel one (QGIS 3.34)."""
+    if hasattr(getattr(Qgis, "LayerFilter", None), name):
+        return getattr(Qgis.LayerFilter, name)
+    return enum(QgsMapLayerProxyModel, "Filter", name)
+
+
+LAYER_FILTER_POINT = _layer_filter("PointLayer")
+LAYER_FILTER_RASTER = _layer_filter("RasterLayer")
+FAST_INSERT = enum(QgsFeatureSink, "Flag", "FastInsert")
 
 
 HORIZONTAL = _qt("Orientation", "Horizontal")

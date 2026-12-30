@@ -1,12 +1,13 @@
 """Processing algorithm: check each photo's heading against the skyline the surface model predicts."""
 
 from qgis.core import (
-    QgsCoordinateTransform, QgsFeature, QgsFeatureSink, QgsField, QgsFields, QgsProcessingAlgorithm,
+    QgsCoordinateTransform, QgsFeature, QgsField, QgsFields, QgsProcessingAlgorithm,
     QgsProcessingException, QgsProcessingParameterBoolean, QgsProcessingParameterFeatureSink,
     QgsProcessingParameterFeatureSource, QgsProcessingParameterRasterLayer,
 )
 
 from .. import compat
+from ..compat import FAST_INSERT
 from ..footprint.algorithm import raster_path
 from ..geo import to_grid, true_north_offset
 from ..importer.exif import read_metadata
@@ -148,7 +149,7 @@ class SkylineCheckAlgorithm(QgsProcessingAlgorithm):
             f = QgsFeature(fields)
             f.setGeometry(feat.geometry())
             f.setAttributes([out.get(n) for n in names])
-            sink.addFeature(f, QgsFeatureSink.FastInsert)
+            sink.addFeature(f, FAST_INSERT)
         feedback.pushInfo(f"Skyline check: {stats['answered']} photos answered, {stats['trusted']} trusted, "
                           f"{stats['applied']} corrections applied, {stats['inferred']} nearby photos inferred, "
                           f"of {source.featureCount()}.")

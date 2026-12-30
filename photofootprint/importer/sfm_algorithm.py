@@ -3,12 +3,13 @@
 import math
 
 from qgis.core import (
-    QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsFeature, QgsFeatureSink, QgsField, QgsFields,
+    QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsFeature, QgsField, QgsFields,
     QgsGeometry, QgsPointXY, QgsProcessingAlgorithm, QgsProcessingException, QgsProcessingParameterBoolean,
     QgsProcessingParameterFeatureSink, QgsProcessingParameterFeatureSource, QgsProcessingParameterFile,
 )
 
 from .. import compat
+from ..compat import FAST_INSERT
 from ..camera.correct import HEADING_SD
 from ..geo import true_north_offset
 from . import sfm
@@ -152,7 +153,7 @@ class ApplySfmPosesAlgorithm(QgsProcessingAlgorithm):
             f = QgsFeature(fields)
             f.setGeometry(geom)
             f.setAttributes([out.get(n) for n in names])
-            sink.addFeature(f, QgsFeatureSink.FastInsert)
+            sink.addFeature(f, FAST_INSERT)
             feedback.setProgress(100.0 * (i + 1) / max(len(feats), 1))
         unmatched = len(feats) - matched
         feedback.pushInfo(f"{matched} photos updated from the reconstruction, {unmatched} not in it.")

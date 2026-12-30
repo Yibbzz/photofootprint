@@ -2,13 +2,14 @@
 
 import numpy as np
 from qgis.core import (
-    QgsCoordinateTransform, QgsFeature, QgsFeatureSink, QgsField, QgsFields, QgsGeometry,
+    QgsCoordinateTransform, QgsFeature, QgsField, QgsFields, QgsGeometry,
     QgsPointXY, QgsProcessingAlgorithm, QgsProcessingException,
     QgsProcessingParameterFeatureSink, QgsProcessingParameterFeatureSource,
     QgsProcessingParameterNumber, QgsProcessingParameterRasterLayer,
 )
 
 from .. import compat
+from ..compat import FAST_INSERT
 from ..camera.attrs import camera_from_attributes
 from ..footprint.algorithm import raster_path
 from ..geo import to_grid, true_north_offset
@@ -158,7 +159,7 @@ class FindPhotosAlgorithm(QgsProcessingAlgorithm):
                                    round(m.distance_m, 1), round(m.gsd_cm, 2),
                                    round(m.off_centre, 3), round(m.u, 1), round(m.v, 1),
                                    round(m.score, 3), round(m.probability, 3)])
-                sink.addFeature(out, QgsFeatureSink.FastInsert)
+                sink.addFeature(out, FAST_INSERT)
 
         feedback.pushInfo(f"{n_found} of {n_points} points are shown in at least one photo.")
         return {self.OUTPUT: dest, "POINTS": n_points, "FOUND": n_found}

@@ -6,7 +6,7 @@ import os
 
 from qgis.core import (
     QgsApplication, QgsAuthMethodConfig, QgsBlockingNetworkRequest, QgsCoordinateReferenceSystem,
-    QgsCoordinateTransform, QgsFeature, QgsFeatureSink, QgsGeometry, QgsPointXY, QgsProcessingAlgorithm,
+    QgsCoordinateTransform, QgsFeature, QgsGeometry, QgsPointXY, QgsProcessingAlgorithm,
     QgsProcessingException, QgsProcessingParameterAuthConfig, QgsProcessingParameterCrs,
     QgsProcessingParameterExtent, QgsProcessingParameterFeatureSink, QgsProcessingParameterFile,
     QgsProcessingParameterNumber, QgsProcessingOutputNumber, QgsProcessingUtils,
@@ -15,6 +15,7 @@ from qgis.PyQt.QtCore import QUrl
 from qgis.PyQt.QtNetwork import QNetworkRequest
 
 from .. import compat
+from ..compat import FAST_INSERT
 from ..camera.correct import HEADING_SD
 from . import mapillary
 from .algorithm import PHOTO_FIELDS, photo_fields, stored_path, utm_crs
@@ -189,7 +190,7 @@ class ImportMapillaryAlgorithm(QgsProcessingAlgorithm):
             f = QgsFeature()
             f.setGeometry(QgsGeometry.fromPointXY(pt))
             f.setAttributes([values[name] for name, _ in PHOTO_FIELDS])
-            sink.addFeature(f, QgsFeatureSink.FastInsert)
+            sink.addFeature(f, FAST_INSERT)
             imported += 1
         feedback.pushInfo(f"Imported {imported} Mapillary photos, skipped {skipped}. Images: CC BY-SA 4.0, "
                           "© Mapillary and its contributors.")

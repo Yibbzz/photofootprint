@@ -4,7 +4,7 @@ import math
 import os
 
 from qgis.core import (
-    QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsFeature, QgsFeatureSink,
+    QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsFeature,
     QgsField, QgsFields, QgsGeometry, QgsPointXY, QgsProcessingAlgorithm,
     QgsProcessingException, QgsProcessingOutputNumber, QgsProcessingParameterBoolean, QgsProcessingParameterCrs,
     QgsProcessingParameterFeatureSink, QgsProcessingParameterFile,
@@ -12,6 +12,7 @@ from qgis.core import (
 )
 
 from .. import compat
+from ..compat import FAST_INSERT
 from ..camera.intrinsics import DEFAULT_FOCAL_35MM
 from .scan import iter_photos, build_record
 
@@ -176,7 +177,7 @@ class ImportPhotosAlgorithm(QgsProcessingAlgorithm):
             f = QgsFeature()
             f.setGeometry(QgsGeometry.fromPointXY(pt))
             f.setAttributes([values[name] for name, _ in PHOTO_FIELDS])
-            sink.addFeature(f, QgsFeatureSink.FastInsert)
+            sink.addFeature(f, FAST_INSERT)
             feedback.setProgress(80.0 + 20.0 * (i + 1) / len(records))
 
         no_heading = sum(1 for r in records if r.heading is None)

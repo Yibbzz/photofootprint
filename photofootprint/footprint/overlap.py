@@ -7,7 +7,7 @@ to use as references for each other.
 """
 
 from qgis.core import (
-    QgsFeature, QgsFeatureSink, QgsField, QgsFields, QgsProcessingAlgorithm, QgsProcessingException,
+    QgsFeature, QgsField, QgsFields, QgsProcessingAlgorithm, QgsProcessingException,
     QgsProcessingParameterFeatureSink, QgsProcessingParameterFeatureSource,
     QgsProcessingParameterNumber, QgsSpatialIndex,
 )
@@ -100,7 +100,7 @@ class FootprintOverlapAlgorithm(QgsProcessingAlgorithm):
             out = QgsFeature(fields)
             out.setGeometry(g)
             out.setAttributes([a, b, round(area, 1), round(pa, 1), round(pb, 1)])
-            sink.addFeature(out, QgsFeatureSink.FastInsert)
+            sink.addFeature(out, compat.FAST_INSERT)
             n += 1
         feedback.pushInfo(f"{n} overlapping pair(s) from {len(items)} footprints.")
         return {self.OUTPUT: dest, "PAIRS": n}

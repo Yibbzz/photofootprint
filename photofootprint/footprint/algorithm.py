@@ -4,7 +4,7 @@ import os
 from datetime import datetime, timezone
 
 from qgis.core import (
-    QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsFeature, QgsFeatureSink,
+    QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsFeature,
     QgsField, QgsFields, QgsGeometry, QgsProcessingAlgorithm, QgsProcessingException,
     QgsProcessingParameterEnum, QgsProcessingParameterFeatureSink,
     QgsProcessingParameterFeatureSource, QgsProcessingParameterNumber,
@@ -12,6 +12,7 @@ from qgis.core import (
 )
 
 from .. import compat
+from ..compat import FAST_INSERT
 from ..camera.attrs import camera_from_attributes
 from ..geo import to_grid, true_north_offset
 from ..terrain.dem import Dem
@@ -155,13 +156,13 @@ class GenerateFootprintsAlgorithm(QgsProcessingAlgorithm):
                     int(fp.occlusion), round(fp.ground_z, 2), fp.ground_source,
                     setup.heading, setup.pitch, created,
                 ])
-                vis_sink.addFeature(f, QgsFeatureSink.FastInsert)
+                vis_sink.addFeature(f, FAST_INSERT)
             if raw_sink is not None and fp.raw_wkt:
                 f = QgsFeature()
                 f.setGeometry(QgsGeometry.fromWkt(fp.raw_wkt))
                 f.setAttributes([attrs.get("photo_id"), dem_source, fp.dem_res_m, max_range,
                                  int(fp.capped), round(fp.raw_area_m2, 1)])
-                raw_sink.addFeature(f, QgsFeatureSink.FastInsert)
+                raw_sink.addFeature(f, FAST_INSERT)
             done += 1
 
         feedback.pushInfo(f"Footprints for {done} photos, skipped {skipped}.")

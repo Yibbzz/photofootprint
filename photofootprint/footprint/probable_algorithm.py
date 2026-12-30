@@ -1,7 +1,7 @@
 """Processing algorithm: probable footprints (M5) for every photo in a photo layer."""
 
 from qgis.core import (
-    QgsCategorizedSymbolRenderer, QgsCoordinateTransform, QgsFeature, QgsFeatureSink, QgsField,
+    QgsCategorizedSymbolRenderer, QgsCoordinateTransform, QgsFeature, QgsField,
     QgsFields, QgsFillSymbol, QgsGeometry, QgsProcessingAlgorithm, QgsProcessingException,
     QgsProcessingParameterFeatureSink, QgsProcessingParameterFeatureSource,
     QgsProcessingParameterNumber, QgsProcessingParameterRasterLayer, QgsProcessingUtils,
@@ -107,7 +107,7 @@ class ProbableFootprintsAlgorithm(QgsProcessingAlgorithm):
                 f.setGeometry(QgsGeometry.fromWkt(wkt))
                 f.setAttributes([attrs.get("photo_id"), level, round(pf.area_at_least(level), 1), samples,
                                  str(attrs.get("heading_source") or "exif"), u.heading_sd, u.position_sd, u.p_gross])
-                sink.addFeature(f, QgsFeatureSink.FastInsert)
+                sink.addFeature(f, compat.FAST_INSERT)
             done += 1
         feedback.pushInfo(f"Probable footprints for {done} photos, skipped {skipped}.")
         self._results = {self.OUTPUT: dest, "DONE": done, "SKIPPED": skipped}

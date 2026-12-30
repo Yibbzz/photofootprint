@@ -8,7 +8,7 @@ It reads the GPS position, compass heading and lens data from geotagged photos (
 
 ## Status
 
-In development (version 0.4.2, experimental). Milestones M3 (core features), M4 (heading correction), M5 part 1 (probable footprints) and M7 (Mapillary and reconstruction import) are in.
+In development (version 0.4.3, experimental). Milestones M3 (core features), M4 (heading correction), M5 part 1 (probable footprints) and M7 (Mapillary and reconstruction import) are in.
 
 | Works now | Coming next |
 | --- | --- |
